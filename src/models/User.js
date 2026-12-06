@@ -1,0 +1,26 @@
+import mongoose from 'mongoose';
+
+const userSchema = new mongoose.Schema(
+  {
+    name: { type: String, required: true, trim: true },
+    email: { type: String, required: true, unique: true, lowercase: true, trim: true },
+    passwordHash: { type: String, required: true },
+    subscription: {
+      active: { type: Boolean, default: false },
+      plan: { type: String, default: null },
+      startsAt: { type: Date, default: null },
+      expiresAt: { type: Date, default: null },
+    },
+  },
+  { timestamps: true }
+);
+
+userSchema.methods.hasActiveSubscription = function () {
+  return Boolean(
+    this.subscription?.active &&
+      this.subscription?.expiresAt &&
+      new Date(this.subscription.expiresAt) > new Date()
+  );
+};
+
+export default mongoose.model('User', userSchema);
