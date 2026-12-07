@@ -53,6 +53,9 @@ router.post('/login', async (req, res) => {
     if (!user) {
       return res.status(401).json({ error: 'Invalid email or password' });
     }
+    if (!user.passwordHash) {
+      return res.status(401).json({ error: 'This account uses Google Sign-In. Please continue with Google.' });
+    }
 
     const valid = await bcrypt.compare(password, user.passwordHash);
     if (!valid) {
@@ -63,6 +66,48 @@ router.post('/login', async (req, res) => {
     return res.json({ token, user: serializeUser(user) });
   } catch (err) {
     return res.status(500).json({ error: err.message || 'Login failed' });
+  }
+});
+
+router.post('/google', async (req, res) => {
+  try {
+    const { credential } = req.body;
+    if (!credential) {
+      return res.status(400).json({ error: 'Google credential token is required' });
+    }
+
+    const googleClientId = process.env.GOOGLE_CLIENT_ID;
+    if (!googleClientId) {
+      return res.status(500).json({ error: 'Google OAuth is not configured on the server' });
+    }
+
+    const verifyRes = await fetch(
+      `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(credential)}`
+    );
+    const info = await verifyRes.json();
+    if (!verifyRes.ok || info.aud !== googleClientId || info.email_verified !== 'true') {
+      return res.status(401).json({ error: 'Invalid or unverified Google account' });
+    }
+
+    const email = info.email.toLowerCase().trim();
+    let user = await User.findOne({ $or: [{ googleId: info.sub }, { email }] });
+    if (!user) {
+      user = await User.create({
+        name: info.name || email.split('@')[0],
+        email,
+        googleId: info.sub,
+        avatar: info.picture || null,
+      });
+    } else if (!user.googleId) {
+      user.googleId = info.sub;
+      if (!user.avatar && info.picture) user.avatar = info.picture;
+      await user.save();
+    }
+
+    const token = signToken(user._id);
+    return res.json({ token, user: serializeUser(user) });
+  } catch (err) {
+    return res.status(500).json({ error: err.message || 'Google login failed' });
   }
 });
 
