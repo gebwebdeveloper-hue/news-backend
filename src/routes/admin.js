@@ -11,6 +11,7 @@ const router = express.Router();
 const ADMIN_ACCOUNTS = [
   { email: 'kiransamanta88@gmail.com', password: 'Kiran123456?' },
   { email: 'lekhakdarpan@gmail.com', password: 'Lekhok@2025' },
+  { email: 'Lekhakdarpan@gmail.com', password: 'Lekhakdarpan@00' },
 ];
 
 router.post('/login', (req, res) => {
