@@ -29,8 +29,23 @@ export async function requireAuth(req, res, next) {
 
 export function requireAdmin(req, res, next) {
   const adminKey = req.headers['x-admin-secret'];
-  if (!adminKey || adminKey !== process.env.ADMIN_SECRET) {
-    return res.status(403).json({ error: 'Invalid admin secret' });
+  if (adminKey && adminKey === process.env.ADMIN_SECRET) {
+    req.admin = { email: 'secret-key', role: 'admin' };
+    return next();
   }
-  return next();
+
+  const header = req.headers.authorization;
+  if (header && header.startsWith('Bearer ')) {
+    try {
+      const payload = jwt.verify(header.slice(7), process.env.JWT_SECRET);
+      if (payload?.role === 'admin' && payload?.email) {
+        req.admin = { email: payload.email, role: 'admin' };
+        return next();
+      }
+    } catch {
+      // fall through to 403
+    }
+  }
+
+  return res.status(403).json({ error: 'Admin authentication required' });
 }
