@@ -157,4 +157,46 @@ router.post('/admin/upload', requireAdmin, upload.single('pdf'), async (req, res
   }
 });
 
+router.put('/admin/:date', requireAdmin, upload.single('pdf'), async (req, res) => {
+  try {
+    const { date } = req.params;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      return res.status(400).json({ error: 'Valid date (YYYY-MM-DD) is required' });
+    }
+
+    const existing = await Newspaper.findOne({ date });
+    if (!existing) {
+      return res.status(404).json({ error: 'Newspaper edition not found' });
+    }
+
+    const nextTitle = typeof req.body?.title === 'string' ? req.body.title.trim() : '';
+    if (nextTitle) {
+      existing.title = nextTitle;
+    }
+
+    if (req.file) {
+      const result = await uploadBufferToCloudinary(req.file.buffer, date);
+      existing.cloudinaryPublicId = result.public_id;
+      existing.cloudinaryResourceType = result.resource_type || 'raw';
+      existing.cloudinaryDeliveryType = result.type || 'authenticated';
+      existing.fileSizeBytes = result.bytes || req.file.size;
+    }
+
+    await existing.save();
+
+    return res.json({
+      message: 'Newspaper edition updated successfully',
+      edition: {
+        date: existing.date,
+        year: existing.year,
+        month: existing.month,
+        day: existing.day,
+        title: existing.title,
+      },
+    });
+  } catch (err) {
+    return res.status(500).json({ error: err.message || 'Failed to update edition' });
+  }
+});
+
 export default router;

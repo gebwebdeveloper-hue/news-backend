@@ -1,0 +1,202 @@
+import express from 'express';
+import multer from 'multer';
+import cloudinary from '../config/cloudinary.js';
+import HomeSettings from '../models/HomeSettings.js';
+import { requireAdmin } from '../middleware/auth.js';
+
+const router = express.Router();
+
+const DEFAULT_BG_URL = '/Vintage Library Bookshelf Background.png';
+
+const DEFAULT_SLIDES = [
+  {
+    id: 1,
+    bgImageUrl: DEFAULT_BG_URL,
+    bn: {
+      titleHighlight: 'সাহিত্যের',
+      titleMain: 'এক অনন্ত যাত্রা...',
+      subtitleLine1: 'লেখক দর্পণ—',
+      subtitleLine2: 'সাহিত্যের প্রতি, সমাজের প্রতি',
+      cta: 'পড়ুন আমাদের পত্রিকা',
+    },
+    en: {
+      titleHighlight: 'An Endless',
+      titleMain: 'Journey of Literature...',
+      subtitleLine1: 'Lekhak Darpan —',
+      subtitleLine2: 'For Literature, For Society',
+      cta: 'Read Our Journal',
+    },
+  },
+  {
+    id: 2,
+    bgImageUrl: DEFAULT_BG_URL,
+    bn: {
+      titleHighlight: 'সময়ের',
+      titleMain: 'কথা ও ভাবনার দর্পণ...',
+      subtitleLine1: 'গল্প, কবিতা ও প্রবন্ধ—',
+      subtitleLine2: 'বাঙালির মননশীল পাঠশালা',
+      cta: 'বিশেষ সংখ্যা পড়ুন',
+    },
+    en: {
+      titleHighlight: 'Mirror of',
+      titleMain: 'Time & Thought...',
+      subtitleLine1: 'Stories, Poetry & Essays —',
+      subtitleLine2: 'A Sanctuary for Thoughtful Readers',
+      cta: 'Explore Special Issue',
+    },
+  },
+  {
+    id: 3,
+    bgImageUrl: DEFAULT_BG_URL,
+    bn: {
+      titleHighlight: 'সৃজনের',
+      titleMain: 'আলোয় নতুন দিগন্ত...',
+      subtitleLine1: 'নবীন ও প্রবীণ লেখকের—',
+      subtitleLine2: 'অনন্য সাহিত্য সম্ভার',
+      cta: 'সব বিভাগ দেখুন',
+    },
+    en: {
+      titleHighlight: 'New Horizons',
+      titleMain: 'in Creative Writing...',
+      subtitleLine1: 'Voices of Writers —',
+      subtitleLine2: 'Heritage, Culture & Reflection',
+      cta: 'Browse All Sections',
+    },
+  },
+];
+
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 5 * 1024 * 1024 },
+  fileFilter: (_req, file, cb) => {
+    if (!file.mimetype.startsWith('image/')) {
+      return cb(new Error('Only image files are allowed'));
+    }
+    return cb(null, true);
+  },
+});
+
+function uploadHeroImageToCloudinary(buffer, slideIndex = 0) {
+  return new Promise((resolve, reject) => {
+    const stream = cloudinary.uploader.upload_stream(
+      {
+        folder: 'lekhak-darpan/home',
+        public_id: `hero-bg-slide-${slideIndex + 1}`,
+        resource_type: 'image',
+        overwrite: true,
+      },
+      (err, result) => {
+        if (err) return reject(err);
+        return resolve(result);
+      }
+    );
+    stream.end(buffer);
+  });
+}
+
+async function getOrCreateHomeSettings() {
+  let doc = await HomeSettings.findOne({ key: 'main' });
+  if (!doc) {
+    doc = await HomeSettings.create({
+      key: 'main',
+      bgImageUrl: DEFAULT_BG_URL,
+      slides: DEFAULT_SLIDES,
+    });
+  } else if (!doc.slides || doc.slides.length === 0) {
+    doc.slides = DEFAULT_SLIDES;
+    await doc.save();
+  }
+  return doc;
+}
+
+router.get('/', async (_req, res) => {
+  try {
+    const doc = await getOrCreateHomeSettings();
+    return res.json({
+      bgImageUrl: doc.bgImageUrl || DEFAULT_BG_URL,
+      slides: doc.slides,
+    });
+  } catch (err) {
+    return res.status(500).json({ error: err.message || 'Failed to load home settings' });
+  }
+});
+
+router.put('/admin', requireAdmin, upload.any(), async (req, res) => {
+  try {
+    const doc = await getOrCreateHomeSettings();
+    const prevSlides = Array.isArray(doc.slides) ? doc.slides : DEFAULT_SLIDES;
+
+    let nextSlides = prevSlides.map((s, idx) => ({
+      id: Number(s.id) || idx + 1,
+      bgImageUrl: s.bgImageUrl || doc.bgImageUrl || DEFAULT_BG_URL,
+      bgCloudinaryPublicId: s.bgCloudinaryPublicId || null,
+      bn: s.bn,
+      en: s.en,
+    }));
+
+    if (req.body?.slides) {
+      const parsed = JSON.parse(req.body.slides);
+      if (!Array.isArray(parsed) || parsed.length === 0) {
+        return res.status(400).json({ error: 'Slides must be a non-empty array' });
+      }
+      nextSlides = parsed.map((s, idx) => {
+        const existing = prevSlides[idx];
+        return {
+          id: Number(s.id) || idx + 1,
+          bgImageUrl: s.bgImageUrl || existing?.bgImageUrl || doc.bgImageUrl || DEFAULT_BG_URL,
+          bgCloudinaryPublicId: existing?.bgCloudinaryPublicId || null,
+          bn: {
+            titleHighlight: String(s.bn?.titleHighlight || '').trim(),
+            titleMain: String(s.bn?.titleMain || '').trim(),
+            subtitleLine1: String(s.bn?.subtitleLine1 || '').trim(),
+            subtitleLine2: String(s.bn?.subtitleLine2 || '').trim(),
+            cta: String(s.bn?.cta || '').trim(),
+          },
+          en: {
+            titleHighlight: String(s.en?.titleHighlight || '').trim(),
+            titleMain: String(s.en?.titleMain || '').trim(),
+            subtitleLine1: String(s.en?.subtitleLine1 || '').trim(),
+            subtitleLine2: String(s.en?.subtitleLine2 || '').trim(),
+            cta: String(s.en?.cta || '').trim(),
+          },
+        };
+      });
+    }
+
+    if (req.body?.resetBgIndices) {
+      const resetIndices = JSON.parse(req.body.resetBgIndices);
+      if (Array.isArray(resetIndices)) {
+        resetIndices.forEach((idx) => {
+          if (nextSlides[idx]) {
+            nextSlides[idx].bgImageUrl = DEFAULT_BG_URL;
+            nextSlides[idx].bgCloudinaryPublicId = null;
+          }
+        });
+      }
+    }
+
+    const uploadedFiles = Array.isArray(req.files) ? req.files : [];
+    for (const file of uploadedFiles) {
+      const match = /^bgImage_(\d+)$/.exec(file.fieldname);
+      if (!match) continue;
+      const slideIndex = Number(match[1]);
+      if (!nextSlides[slideIndex]) continue;
+      const result = await uploadHeroImageToCloudinary(file.buffer, slideIndex);
+      nextSlides[slideIndex].bgImageUrl = result.secure_url;
+      nextSlides[slideIndex].bgCloudinaryPublicId = result.public_id;
+    }
+
+    doc.slides = nextSlides;
+    await doc.save();
+
+    return res.json({
+      message: 'Home page updated successfully',
+      bgImageUrl: doc.slides[0]?.bgImageUrl || doc.bgImageUrl || DEFAULT_BG_URL,
+      slides: doc.slides,
+    });
+  } catch (err) {
+    return res.status(500).json({ error: err.message || 'Failed to update home settings' });
+  }
+});
+
+export default router;
