@@ -1,6 +1,7 @@
 import express from 'express';
 import GameSettings from '../models/GameSettings.js';
 import XoMatch from '../models/XoMatch.js';
+import DotsMatch from '../models/DotsMatch.js';
 import { requireAdmin, requireAuth } from '../middleware/auth.js';
 
 const router = express.Router();
@@ -39,6 +40,7 @@ function generateRoomCode() {
 
 const DEFAULT_ENABLED_GAMES = {
   xo: true,
+  dots: true,
   crossword: true,
   sudoku: true,
   quiz: true,
@@ -147,6 +149,7 @@ router.put('/admin', requireAdmin, async (req, res) => {
     if (enabledGames && typeof enabledGames === 'object') {
       doc.enabledGames = {
         xo: enabledGames.xo !== false,
+        dots: enabledGames.dots !== false,
         crossword: enabledGames.crossword !== false,
         sudoku: enabledGames.sudoku !== false,
         quiz: enabledGames.quiz !== false,
@@ -458,6 +461,209 @@ router.post('/xo/:roomCode/rematch', requireAuth, async (req, res) => {
     match.winner = '';
     match.winningLine = [];
     match.turn = 'X';
+    match.status = 'playing';
+    await match.save();
+
+    return res.json({ match });
+  } catch (err) {
+    return res.status(500).json({ error: err.message || 'Failed to restart match' });
+  }
+});
+
+function createInitialDotsState(size = 4) {
+  return {
+    hLines: Array((size + 1) * size).fill(false),
+    vLines: Array(size * (size + 1)).fill(false),
+    boxes: Array(size * size).fill(''),
+  };
+}
+
+router.post('/dots/create', requireAuth, async (req, res) => {
+  try {
+    const playerId = String(req.body?.playerId || '').trim();
+    const playerName = String(req.body?.playerName || 'Player 1').trim() || 'Player 1';
+    const parsedSize = Number(req.body?.size);
+    const size = Number.isInteger(parsedSize) && parsedSize >= 3 && parsedSize <= 5 ? parsedSize : 4;
+    if (!playerId) {
+      return res.status(400).json({ error: 'playerId is required' });
+    }
+
+    let roomCode = generateRoomCode();
+    for (let i = 0; i < 5; i += 1) {
+      // eslint-disable-next-line no-await-in-loop
+      const exists = await DotsMatch.exists({ roomCode });
+      if (!exists) break;
+      roomCode = generateRoomCode();
+    }
+
+    const initial = createInitialDotsState(size);
+    const match = await DotsMatch.create({
+      roomCode,
+      size,
+      ...initial,
+      player1Id: playerId,
+      player1Name: playerName,
+      turn: 'P1',
+      scores: { P1: 0, P2: 0 },
+      status: 'waiting',
+    });
+
+    return res.status(201).json({ match });
+  } catch (err) {
+    return res.status(500).json({ error: err.message || 'Failed to create room' });
+  }
+});
+
+router.post('/dots/join', requireAuth, async (req, res) => {
+  try {
+    const roomCode = String(req.body?.roomCode || '').toUpperCase().trim();
+    const playerId = String(req.body?.playerId || '').trim();
+    const playerName = String(req.body?.playerName || 'Player 2').trim() || 'Player 2';
+    if (!roomCode || !playerId) {
+      return res.status(400).json({ error: 'Room code and playerId are required' });
+    }
+
+    const match = await DotsMatch.findOne({ roomCode });
+    if (!match) {
+      return res.status(404).json({ error: 'Room not found' });
+    }
+
+    if (match.player1Id === playerId || match.player2Id === playerId) {
+      return res.json({ match });
+    }
+
+    if (match.player2Id) {
+      return res.status(409).json({ error: 'Room is already full' });
+    }
+
+    match.player2Id = playerId;
+    match.player2Name = playerName;
+    match.status = 'playing';
+    await match.save();
+
+    return res.json({ match });
+  } catch (err) {
+    return res.status(500).json({ error: err.message || 'Failed to join room' });
+  }
+});
+
+router.get('/dots/:roomCode', async (req, res) => {
+  try {
+    const roomCode = String(req.params.roomCode || '').toUpperCase().trim();
+    const match = await DotsMatch.findOne({ roomCode }).lean();
+    if (!match) {
+      return res.status(404).json({ error: 'Room not found' });
+    }
+    return res.json({ match });
+  } catch (err) {
+    return res.status(500).json({ error: err.message || 'Failed to fetch room' });
+  }
+});
+
+router.post('/dots/:roomCode/move', requireAuth, async (req, res) => {
+  try {
+    const roomCode = String(req.params.roomCode || '').toUpperCase().trim();
+    const playerId = String(req.body?.playerId || '').trim();
+    const orientation = req.body?.orientation === 'v' ? 'v' : req.body?.orientation === 'h' ? 'h' : '';
+    const index = Number(req.body?.index);
+
+    if (!playerId || !orientation || !Number.isInteger(index) || index < 0) {
+      return res.status(400).json({ error: 'Invalid move parameters' });
+    }
+
+    const match = await DotsMatch.findOne({ roomCode });
+    if (!match) {
+      return res.status(404).json({ error: 'Room not found' });
+    }
+    if (match.status !== 'playing') {
+      return res.status(400).json({ error: 'Match is not active' });
+    }
+
+    const playerKey =
+      match.player1Id === playerId ? 'P1' : match.player2Id === playerId ? 'P2' : null;
+    if (!playerKey) {
+      return res.status(403).json({ error: 'You are not a player in this match' });
+    }
+    if (match.turn !== playerKey) {
+      return res.status(400).json({ error: 'Not your turn' });
+    }
+
+    const size = Number(match.size) || 4;
+    const targetLines = orientation === 'h' ? [...match.hLines] : [...match.vLines];
+    if (index >= targetLines.length) {
+      return res.status(400).json({ error: 'Line index out of bounds' });
+    }
+    if (targetLines[index]) {
+      return res.status(400).json({ error: 'Line is already drawn' });
+    }
+
+    targetLines[index] = true;
+    if (orientation === 'h') {
+      match.hLines = targetLines;
+    } else {
+      match.vLines = targetLines;
+    }
+
+    const nextBoxes = [...match.boxes];
+    let completed = 0;
+    for (let r = 0; r < size; r += 1) {
+      for (let c = 0; c < size; c += 1) {
+        const boxIdx = r * size + c;
+        if (nextBoxes[boxIdx]) continue;
+        const top = match.hLines[r * size + c];
+        const bottom = match.hLines[(r + 1) * size + c];
+        const left = match.vLines[r * (size + 1) + c];
+        const right = match.vLines[r * (size + 1) + (c + 1)];
+        if (top && bottom && left && right) {
+          nextBoxes[boxIdx] = playerKey;
+          completed += 1;
+        }
+      }
+    }
+
+    match.boxes = nextBoxes;
+    const p1Score = nextBoxes.filter((b) => b === 'P1').length;
+    const p2Score = nextBoxes.filter((b) => b === 'P2').length;
+    match.scores = { P1: p1Score, P2: p2Score };
+
+    if (p1Score + p2Score >= size * size) {
+      match.status = 'finished';
+      match.winner = p1Score > p2Score ? 'P1' : p2Score > p1Score ? 'P2' : 'draw';
+    } else if (completed === 0) {
+      match.turn = playerKey === 'P1' ? 'P2' : 'P1';
+    }
+
+    await match.save();
+    return res.json({ match });
+  } catch (err) {
+    return res.status(500).json({ error: err.message || 'Failed to record move' });
+  }
+});
+
+router.post('/dots/:roomCode/rematch', requireAuth, async (req, res) => {
+  try {
+    const roomCode = String(req.params.roomCode || '').toUpperCase().trim();
+    const playerId = String(req.body?.playerId || '').trim();
+
+    const match = await DotsMatch.findOne({ roomCode });
+    if (!match) {
+      return res.status(404).json({ error: 'Room not found' });
+    }
+    if (match.player1Id !== playerId && match.player2Id !== playerId) {
+      return res.status(403).json({ error: 'Not a player in this match' });
+    }
+    if (!match.player2Id) {
+      return res.status(400).json({ error: 'Waiting for second player to join' });
+    }
+
+    const size = Number(match.size) || 4;
+    const initial = createInitialDotsState(size);
+    match.hLines = initial.hLines;
+    match.vLines = initial.vLines;
+    match.boxes = initial.boxes;
+    match.scores = { P1: 0, P2: 0 };
+    match.winner = '';
+    match.turn = 'P1';
     match.status = 'playing';
     await match.save();
 

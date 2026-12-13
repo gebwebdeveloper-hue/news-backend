@@ -24,6 +24,7 @@ const gameSettingsSchema = new mongoose.Schema(
     key: { type: String, default: 'main', unique: true },
     enabledGames: {
       xo: { type: Boolean, default: true },
+      dots: { type: Boolean, default: true },
       crossword: { type: Boolean, default: true },
       sudoku: { type: Boolean, default: true },
       quiz: { type: Boolean, default: true },
