@@ -3,7 +3,7 @@ import multer from 'multer';
 import cloudinary from '../config/cloudinary.js';
 import Newspaper from '../models/Newspaper.js';
 import Purchase from '../models/Purchase.js';
-import { getSubscriptionPricing } from '../models/SubscriptionConfig.js';
+import SubscriptionConfig, { getSubscriptionPricing } from '../models/SubscriptionConfig.js';
 import { optionalAuth, requireAdmin, requireAuth } from '../middleware/auth.js';
 
 const router = express.Router();
@@ -17,6 +17,35 @@ const upload = multer({
     return cb(null, true);
   },
 });
+
+const imageUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 5 * 1024 * 1024 },
+  fileFilter: (_req, file, cb) => {
+    if (!file.mimetype.startsWith('image/')) {
+      return cb(new Error('Only image files are allowed'));
+    }
+    return cb(null, true);
+  },
+});
+
+function uploadImageToCloudinary(buffer, folder, publicId) {
+  return new Promise((resolve, reject) => {
+    const stream = cloudinary.uploader.upload_stream(
+      {
+        folder,
+        public_id: publicId,
+        resource_type: 'image',
+        overwrite: true,
+      },
+      (err, result) => {
+        if (err) return reject(err);
+        return resolve(result);
+      }
+    );
+    stream.end(buffer);
+  });
+}
 
 function uploadBufferToCloudinary(buffer, date) {
   return new Promise((resolve, reject) => {
@@ -40,12 +69,18 @@ function uploadBufferToCloudinary(buffer, date) {
 
 router.get('/calendar', async (_req, res) => {
   try {
-    const editions = await Newspaper.find({})
-      .select('date year month day title createdAt')
-      .sort({ date: -1 })
-      .lean();
+    const [editions, pricing] = await Promise.all([
+      Newspaper.find({})
+        .select('date year month day title coverImageUrl createdAt')
+        .sort({ date: -1 })
+        .lean(),
+      getSubscriptionPricing(),
+    ]);
 
-    return res.json({ editions });
+    return res.json({
+      editions,
+      latestBannerImageUrl: pricing.latestBannerImageUrl || '',
+    });
   } catch (err) {
     return res.status(500).json({ error: err.message || 'Failed to load newspaper calendar' });
   }
@@ -205,6 +240,82 @@ router.post('/admin/upload', requireAdmin, upload.single('pdf'), async (req, res
     });
   } catch (err) {
     return res.status(500).json({ error: err.message || 'PDF upload failed' });
+  }
+});
+
+router.put('/admin/latest-banner', requireAdmin, imageUpload.single('banner'), async (req, res) => {
+  try {
+    const reset = req.body?.reset === 'true' || req.body?.reset === true;
+    let nextUrl = '';
+    if (!reset) {
+      if (!req.file) {
+        return res.status(400).json({ error: 'Banner image file is required' });
+      }
+      const result = await uploadImageToCloudinary(
+        req.file.buffer,
+        'lekhak-darpan/subscription',
+        'latest-edition-banner'
+      );
+      nextUrl = result.secure_url || '';
+    }
+
+    await SubscriptionConfig.findOneAndUpdate(
+      { key: 'default' },
+      { $set: { latestBannerImageUrl: nextUrl } },
+      { upsert: true, new: true }
+    );
+
+    return res.json({
+      message: reset ? 'Latest banner reset to default' : 'Latest banner updated successfully',
+      latestBannerImageUrl: nextUrl,
+    });
+  } catch (err) {
+    return res.status(500).json({ error: err.message || 'Failed to update latest banner' });
+  }
+});
+
+router.put('/admin/:date/cover', requireAdmin, imageUpload.single('cover'), async (req, res) => {
+  try {
+    const { date } = req.params;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      return res.status(400).json({ error: 'Valid date (YYYY-MM-DD) is required' });
+    }
+
+    const existing = await Newspaper.findOne({ date });
+    if (!existing) {
+      return res.status(404).json({ error: 'Newspaper edition not found' });
+    }
+
+    const reset = req.body?.reset === 'true' || req.body?.reset === true;
+    let nextUrl = '';
+    if (!reset) {
+      if (!req.file) {
+        return res.status(400).json({ error: 'Cover image file is required' });
+      }
+      const result = await uploadImageToCloudinary(
+        req.file.buffer,
+        'lekhak-darpan/newspaper-covers',
+        `cover-${date}`
+      );
+      nextUrl = result.secure_url || '';
+    }
+
+    existing.coverImageUrl = nextUrl;
+    await existing.save();
+
+    return res.json({
+      message: reset ? 'Cover image removed' : 'Cover image updated successfully',
+      edition: {
+        date: existing.date,
+        year: existing.year,
+        month: existing.month,
+        day: existing.day,
+        title: existing.title,
+        coverImageUrl: existing.coverImageUrl,
+      },
+    });
+  } catch (err) {
+    return res.status(500).json({ error: err.message || 'Failed to update cover image' });
   }
 });
 

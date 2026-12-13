@@ -11,6 +11,7 @@ const newspaperSchema = new mongoose.Schema(
     cloudinaryResourceType: { type: String, default: 'raw' },
     cloudinaryDeliveryType: { type: String, default: 'authenticated' },
     fileSizeBytes: { type: Number, default: 0 },
+    coverImageUrl: { type: String, default: '' },
   },
   { timestamps: true }
 );

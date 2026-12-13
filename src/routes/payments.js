@@ -146,15 +146,25 @@ router.post('/verify', requireAuth, async (req, res) => {
         expiresAt: newExpiry,
       };
       await req.user.save();
+    }
 
-      sendSubscriptionReceiptEmail({
-        to: req.user.email,
-        name: req.user.name,
-        plan: purchase.plan,
-        amountInr: purchase.amountInr,
-        paymentId: razorpay_payment_id,
-        expiresAt: req.user.subscription.expiresAt,
-      }).catch(() => {});
+    let emailResult = { ok: false };
+    if (req.user?.email) {
+      try {
+        emailResult = await sendSubscriptionReceiptEmail({
+          to: req.user.email,
+          name: req.user.name,
+          plan: purchase.plan,
+          amountInr: purchase.amountInr,
+          paymentId: razorpay_payment_id,
+          expiresAt: durationDays ? req.user.subscription?.expiresAt : null,
+        });
+        if (!emailResult?.ok) {
+          console.warn('[payments] Confirmation email not sent:', emailResult?.error || 'Unknown error');
+        }
+      } catch (emailErr) {
+        console.warn('[payments] Confirmation email failed:', emailErr?.message || emailErr);
+      }
     }
 
     return res.json({
@@ -163,6 +173,7 @@ router.post('/verify', requireAuth, async (req, res) => {
       newspaperDate: purchase.newspaperDate,
       hasActiveSubscription: req.user.hasActiveSubscription(),
       subscription: req.user.subscription,
+      confirmationEmailSent: Boolean(emailResult?.ok),
     });
   } catch (err) {
     return res.status(500).json({ error: err.message || 'Payment verification failed' });

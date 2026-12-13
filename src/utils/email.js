@@ -101,6 +101,7 @@ export async function sendSubscriptionReceiptEmail({ to, name, plan, amountInr, 
     monthly: 'Monthly Subscription (30 days)',
     quarterly: 'Quarterly Subscription (90 days)',
     yearly: 'Yearly Subscription (365 days)',
+    single: 'Single Edition First-Page Preview',
   };
   const planLabel = planLabels[plan] || escapeHtml(plan);
   const expiryStr = expiresAt
