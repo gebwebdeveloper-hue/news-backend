@@ -67,16 +67,16 @@ const DEFAULT_SLIDES = [
 
 const upload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 5 * 1024 * 1024 },
+  limits: { fileSize: 100 * 1024 * 1024 },
   fileFilter: (_req, file, cb) => {
-    if (!file.mimetype.startsWith('image/')) {
-      return cb(new Error('Only image files are allowed'));
+    if (!file.mimetype.startsWith('image/') && !file.mimetype.startsWith('video/')) {
+      return cb(new Error('Only image or video files are allowed'));
     }
     return cb(null, true);
   },
 });
 
-function uploadHeroImageToCloudinary(buffer, slideIndex = 0, variant = 'desktop') {
+function uploadHeroImageToCloudinary(buffer, slideIndex = 0, variant = 'desktop', resourceType = 'image') {
   return new Promise((resolve, reject) => {
     const stream = cloudinary.uploader.upload_stream(
       {
@@ -85,7 +85,7 @@ function uploadHeroImageToCloudinary(buffer, slideIndex = 0, variant = 'desktop'
           variant === 'mobile'
             ? `hero-bg-mobile-slide-${slideIndex + 1}`
             : `hero-bg-slide-${slideIndex + 1}`,
-        resource_type: 'image',
+        resource_type: resourceType,
         overwrite: true,
       },
       (err, result) => {
@@ -132,8 +132,10 @@ router.put('/admin', requireAdmin, upload.any(), async (req, res) => {
     let nextSlides = prevSlides.map((s, idx) => ({
       id: Number(s.id) || idx + 1,
       bgImageUrl: s.bgImageUrl || doc.bgImageUrl || DEFAULT_BG_URL,
+      bgMediaType: s.bgMediaType || 'image',
       bgCloudinaryPublicId: s.bgCloudinaryPublicId || null,
       mobileBgImageUrl: s.mobileBgImageUrl || '',
+      mobileBgMediaType: s.mobileBgMediaType || 'image',
       mobileBgCloudinaryPublicId: s.mobileBgCloudinaryPublicId || null,
       bn: s.bn,
       en: s.en,
@@ -149,8 +151,10 @@ router.put('/admin', requireAdmin, upload.any(), async (req, res) => {
         return {
           id: Number(s.id) || idx + 1,
           bgImageUrl: s.bgImageUrl || existing?.bgImageUrl || doc.bgImageUrl || DEFAULT_BG_URL,
+          bgMediaType: s.bgMediaType || existing?.bgMediaType || 'image',
           bgCloudinaryPublicId: existing?.bgCloudinaryPublicId || null,
           mobileBgImageUrl: s.mobileBgImageUrl ?? existing?.mobileBgImageUrl ?? '',
+          mobileBgMediaType: s.mobileBgMediaType || existing?.mobileBgMediaType || 'image',
           mobileBgCloudinaryPublicId: existing?.mobileBgCloudinaryPublicId || null,
           bn: {
             titleHighlight: String(s.bn?.titleHighlight || '').trim(),
@@ -176,6 +180,7 @@ router.put('/admin', requireAdmin, upload.any(), async (req, res) => {
         resetIndices.forEach((idx) => {
           if (nextSlides[idx]) {
             nextSlides[idx].bgImageUrl = DEFAULT_BG_URL;
+            nextSlides[idx].bgMediaType = 'image';
             nextSlides[idx].bgCloudinaryPublicId = null;
           }
         });
@@ -188,6 +193,7 @@ router.put('/admin', requireAdmin, upload.any(), async (req, res) => {
         resetMobIndices.forEach((idx) => {
           if (nextSlides[idx]) {
             nextSlides[idx].mobileBgImageUrl = '';
+            nextSlides[idx].mobileBgMediaType = 'image';
             nextSlides[idx].mobileBgCloudinaryPublicId = null;
           }
         });
@@ -196,12 +202,24 @@ router.put('/admin', requireAdmin, upload.any(), async (req, res) => {
 
     const uploadedFiles = Array.isArray(req.files) ? req.files : [];
     for (const file of uploadedFiles) {
+      const isVideo = file.mimetype.startsWith('video/');
+      if (!isVideo && file.size > 5 * 1024 * 1024) {
+        return res.status(400).json({ error: 'Image files must be under 5 MB' });
+      }
+      const resourceType = isVideo ? 'video' : 'image';
+
       const desktopMatch = /^bgImage_(\d+)$/.exec(file.fieldname);
       if (desktopMatch) {
         const slideIndex = Number(desktopMatch[1]);
         if (!nextSlides[slideIndex]) continue;
-        const result = await uploadHeroImageToCloudinary(file.buffer, slideIndex, 'desktop');
+        const result = await uploadHeroImageToCloudinary(
+          file.buffer,
+          slideIndex,
+          'desktop',
+          resourceType
+        );
         nextSlides[slideIndex].bgImageUrl = result.secure_url;
+        nextSlides[slideIndex].bgMediaType = resourceType;
         nextSlides[slideIndex].bgCloudinaryPublicId = result.public_id;
         continue;
       }
@@ -210,8 +228,14 @@ router.put('/admin', requireAdmin, upload.any(), async (req, res) => {
       if (mobileMatch) {
         const slideIndex = Number(mobileMatch[1]);
         if (!nextSlides[slideIndex]) continue;
-        const result = await uploadHeroImageToCloudinary(file.buffer, slideIndex, 'mobile');
+        const result = await uploadHeroImageToCloudinary(
+          file.buffer,
+          slideIndex,
+          'mobile',
+          resourceType
+        );
         nextSlides[slideIndex].mobileBgImageUrl = result.secure_url;
+        nextSlides[slideIndex].mobileBgMediaType = resourceType;
         nextSlides[slideIndex].mobileBgCloudinaryPublicId = result.public_id;
       }
     }
