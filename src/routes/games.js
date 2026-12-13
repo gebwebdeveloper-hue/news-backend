@@ -178,6 +178,138 @@ router.put('/admin', requireAdmin, async (req, res) => {
   }
 });
 
+const STAGE_GUIDANCE = {
+  1: 'Beginner / Popular: well-known Bengali and Indian authors, famous poems, and iconic literary works.',
+  2: 'Intermediate: Rabindranath Tagore, Kazi Nazrul Islam, Sarat Chandra Chattopadhyay, Bankim Chandra, and classic novels.',
+  3: 'Moderate-Hard: Bengali literary movements, Jibanananda Das, Sukanta Bhattacharya, famous literary characters, and Tripura cultural/literary heritage.',
+  4: 'Advanced: Sahitya Akademi & Jnanpith awardees, literary journals, classical Sanskrit/Indian literature, and notable world literature.',
+  5: 'Expert: Deep literary history, rare quotes, pseudonyms of famous Bengali/Indian writers, and Nobel/global literary milestones.',
+};
+
+const QUIZ_RESPONSE_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    questions: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          en: {
+            type: 'OBJECT',
+            properties: {
+              q: { type: 'STRING' },
+              options: { type: 'ARRAY', items: { type: 'STRING' } },
+              answer: { type: 'INTEGER' },
+            },
+            required: ['q', 'options', 'answer'],
+          },
+          bn: {
+            type: 'OBJECT',
+            properties: {
+              q: { type: 'STRING' },
+              options: { type: 'ARRAY', items: { type: 'STRING' } },
+              answer: { type: 'INTEGER' },
+            },
+            required: ['q', 'options', 'answer'],
+          },
+        },
+        required: ['en', 'bn'],
+      },
+    },
+  },
+  required: ['questions'],
+};
+
+router.post('/admin/generate-quiz', requireAdmin, async (req, res) => {
+  try {
+    const apiKey = String(process.env.GEMINI_API_KEY || '').trim();
+    if (!apiKey) {
+      return res.status(500).json({ error: 'GEMINI_API_KEY is not configured on the server.' });
+    }
+
+    const parsedStage = Number(req.body?.stage);
+    const stage = Number.isInteger(parsedStage) && parsedStage >= 1 && parsedStage <= 5 ? parsedStage : 1;
+    const parsedCount = Number(req.body?.count);
+    const count = Number.isInteger(parsedCount) && parsedCount >= 1 && parsedCount <= 10 ? parsedCount : 5;
+    const topic = String(req.body?.topic || '').trim();
+
+    const doc = await getOrCreateGameSettings();
+    const existingList = (doc.quizQuestions || [])
+      .map((item) => item?.en?.q || item?.bn?.q)
+      .filter(Boolean)
+      .slice(-40);
+
+    const prompt = [
+      `Generate ${count} accurate, engaging multiple-choice literature quiz questions for "Lekhak Darpan", a Bengali literary magazine.`,
+      `Target Stage: Stage ${stage} of 5 (${STAGE_GUIDANCE[stage]}).`,
+      topic ? `Specific Topic / Focus: ${topic}.` : 'Focus on Bengali, Indian, and classic world literature.',
+      'Requirements:',
+      '- Provide BOTH English ("en") and natural, grammatically correct Bengali ("bn") translations for every question and its 4 options.',
+      '- Each question must have exactly 4 distinct options and 1 unambiguously correct answer ("answer" index 0, 1, 2, or 3).',
+      '- The correct answer index must match the same option in both "en" and "bn".',
+      '- Ensure factual accuracy; do not invent book titles, authors, or awards.',
+      existingList.length > 0
+        ? `- Do NOT repeat or closely paraphrase any of these existing questions:\n${existingList.map((q) => `  * ${q}`).join('\n')}`
+        : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const geminiRes = await fetch(geminiUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [{ role: 'user', parts: [{ text: prompt }] }],
+        generationConfig: {
+          temperature: 0.7,
+          responseMimeType: 'application/json',
+          responseSchema: QUIZ_RESPONSE_SCHEMA,
+        },
+      }),
+    });
+
+    const geminiJson = await geminiRes.json();
+    if (!geminiRes.ok) {
+      const msg = geminiJson?.error?.message || 'Gemini API request failed';
+      return res.status(502).json({ error: msg });
+    }
+
+    const rawText = geminiJson?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+    let parsed;
+    try {
+      parsed = JSON.parse(rawText);
+    } catch {
+      return res.status(502).json({ error: 'Gemini returned invalid JSON. Please try again.' });
+    }
+
+    const rawQuestions = Array.isArray(parsed?.questions) ? parsed.questions : [];
+    const now = Date.now();
+    const generated = rawQuestions
+      .map((item, idx) => ({
+        id: `q_ai_${now}_${idx}`,
+        stage,
+        en: normalizeLocalizedQuestion(item?.en),
+        bn: normalizeLocalizedQuestion(item?.bn),
+      }))
+      .filter(
+        (item) =>
+          item.en.q &&
+          item.bn.q &&
+          item.en.options.every(Boolean) &&
+          item.bn.options.every(Boolean)
+      );
+
+    if (generated.length === 0) {
+      return res.status(502).json({ error: 'No valid questions were generated. Please try again.' });
+    }
+
+    return res.json({ questions: generated });
+  } catch (err) {
+    return res.status(500).json({ error: err.message || 'Failed to generate quiz questions' });
+  }
+});
+
 router.post('/xo/create', requireAuth, async (req, res) => {
   try {
     const playerId = String(req.body?.playerId || '').trim();
