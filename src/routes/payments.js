@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import express from 'express';
 import Razorpay from 'razorpay';
 import Purchase from '../models/Purchase.js';
+import Newspaper from '../models/Newspaper.js';
 import { getSubscriptionPricing } from '../models/SubscriptionConfig.js';
 import { requireAuth } from '../middleware/auth.js';
 import { sendSubscriptionReceiptEmail } from '../utils/email.js';
@@ -38,14 +39,29 @@ function getRazorpayClient() {
 
 router.post('/create-order', requireAuth, async (req, res) => {
   try {
-    const { plan } = req.body;
-    const pricingKey = PLAN_PRICING_KEYS[plan];
-    if (!pricingKey) {
-      return res.status(400).json({ error: 'Plan must be monthly, quarterly, or yearly' });
+    const { plan, newspaperDate } = req.body;
+    let amountInr = 0;
+    let dateRef = null;
+
+    if (plan === 'single') {
+      if (!newspaperDate || !/^\d{4}-\d{2}-\d{2}$/.test(newspaperDate)) {
+        return res.status(400).json({ error: 'Valid newspaperDate (YYYY-MM-DD) is required for first-page preview' });
+      }
+      const paperExists = await Newspaper.exists({ date: newspaperDate });
+      if (!paperExists) {
+        return res.status(404).json({ error: 'No edition exists for this date' });
+      }
+      amountInr = 2.5;
+      dateRef = newspaperDate;
+    } else {
+      const pricingKey = PLAN_PRICING_KEYS[plan];
+      if (!pricingKey) {
+        return res.status(400).json({ error: 'Plan must be monthly, quarterly, yearly, or single' });
+      }
+      const pricing = await getSubscriptionPricing();
+      amountInr = pricing[pricingKey];
     }
 
-    const pricing = await getSubscriptionPricing();
-    const amountInr = pricing[pricingKey];
     const amountPaise = Math.round(amountInr * 100);
     const razorpay = getRazorpayClient();
 
@@ -56,13 +72,14 @@ router.post('/create-order', requireAuth, async (req, res) => {
       notes: {
         userId: String(req.user._id),
         plan,
+        newspaperDate: dateRef || '',
       },
     });
 
     await Purchase.create({
       userId: req.user._id,
       plan,
-      newspaperDate: null,
+      newspaperDate: dateRef,
       amountInr,
       razorpayOrderId: order.id,
       status: 'created',
@@ -74,7 +91,7 @@ router.post('/create-order', requireAuth, async (req, res) => {
       currency: order.currency,
       keyId: process.env.RAZORPAY_KEY_ID,
       plan,
-      newspaperDate: null,
+      newspaperDate: dateRef,
     });
   } catch (err) {
     return res.status(500).json({ error: err.message || 'Failed to create Razorpay order' });

@@ -4,7 +4,7 @@ import cloudinary from '../config/cloudinary.js';
 import Newspaper from '../models/Newspaper.js';
 import Purchase from '../models/Purchase.js';
 import { getSubscriptionPricing } from '../models/SubscriptionConfig.js';
-import { optionalAuth, requireAdmin } from '../middleware/auth.js';
+import { optionalAuth, requireAdmin, requireAuth } from '../middleware/auth.js';
 
 const router = express.Router();
 const upload = multer({
@@ -94,8 +94,55 @@ router.get('/:date', optionalAuth, async (req, res) => {
       });
     }
 
-    const expiresAt = Math.floor(Date.now() / 1000) + 3600;
-    const pdfUrl = cloudinary.url(paper.cloudinaryPublicId, {
+    if (accessReason === 'single_purchase') {
+      const pricing = await getSubscriptionPricing();
+      return res.json({
+        unlocked: true,
+        accessReason,
+        firstPageOnly: true,
+        date: paper.date,
+        title: paper.title,
+        pricing,
+      });
+    }
+
+    return res.json({
+      unlocked: true,
+      accessReason,
+      firstPageOnly: false,
+      date: paper.date,
+      title: paper.title,
+    });
+  } catch (err) {
+    return res.status(500).json({ error: err.message || 'Failed to load newspaper' });
+  }
+});
+
+router.get('/:date/file', requireAuth, async (req, res) => {
+  try {
+    const { date } = req.params;
+    const paper = await Newspaper.findOne({ date }).lean();
+    if (!paper) {
+      return res.status(404).json({ error: 'No edition found for this date' });
+    }
+
+    const hasSub = req.user.hasActiveSubscription();
+    const hasSingle = hasSub
+      ? false
+      : Boolean(
+          await Purchase.exists({
+            userId: req.user._id,
+            newspaperDate: date,
+            status: 'paid',
+          })
+        );
+
+    if (!hasSub && !hasSingle) {
+      return res.status(403).json({ error: 'Subscription or preview purchase required' });
+    }
+
+    const expiresAt = Math.floor(Date.now() / 1000) + 300;
+    const signedUrl = cloudinary.url(paper.cloudinaryPublicId, {
       resource_type: paper.cloudinaryResourceType || 'raw',
       type: paper.cloudinaryDeliveryType || 'authenticated',
       sign_url: true,
@@ -103,15 +150,17 @@ router.get('/:date', optionalAuth, async (req, res) => {
       secure: true,
     });
 
-    return res.json({
-      unlocked: true,
-      accessReason,
-      date: paper.date,
-      title: paper.title,
-      pdfUrl,
-    });
+    const upstream = await fetch(signedUrl);
+    if (!upstream.ok) {
+      return res.status(502).json({ error: 'Failed to fetch PDF file' });
+    }
+
+    const arrayBuf = await upstream.arrayBuffer();
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', 'inline');
+    return res.send(Buffer.from(arrayBuf));
   } catch (err) {
-    return res.status(500).json({ error: err.message || 'Failed to load newspaper' });
+    return res.status(500).json({ error: err.message || 'Failed to stream PDF' });
   }
 });
 
