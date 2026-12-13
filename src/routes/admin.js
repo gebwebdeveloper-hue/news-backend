@@ -4,6 +4,8 @@ import cloudinary from '../config/cloudinary.js';
 import User from '../models/User.js';
 import Newspaper from '../models/Newspaper.js';
 import Purchase from '../models/Purchase.js';
+import AdvertiseInquiry from '../models/AdvertiseInquiry.js';
+import SubscriptionConfig, { getSubscriptionPricing } from '../models/SubscriptionConfig.js';
 import { requireAdmin } from '../middleware/auth.js';
 
 const router = express.Router();
@@ -44,7 +46,7 @@ router.get('/me', requireAdmin, (req, res) => {
 router.get('/overview', requireAdmin, async (_req, res) => {
   try {
     const now = new Date();
-    const [totalUsers, activeSubscribers, editions, users, purchases] = await Promise.all([
+    const [totalUsers, activeSubscribers, editions, users, purchases, pricing, inquiries] = await Promise.all([
       User.countDocuments({}),
       User.countDocuments({
         'subscription.active': true,
@@ -64,6 +66,8 @@ router.get('/overview', requireAdmin, async (_req, res) => {
         .sort({ createdAt: -1 })
         .limit(30)
         .lean(),
+      getSubscriptionPricing(),
+      AdvertiseInquiry.find({}).sort({ createdAt: -1 }).limit(100).lean(),
     ]);
 
     return res.json({
@@ -72,10 +76,13 @@ router.get('/overview', requireAdmin, async (_req, res) => {
         activeSubscribers,
         totalEditions: editions.length,
         paidPurchases: purchases.length,
+        totalInquiries: inquiries.length,
       },
       editions,
       users,
       purchases,
+      pricing,
+      inquiries,
     });
   } catch (err) {
     return res.status(500).json({ error: err.message || 'Failed to load admin overview' });
@@ -104,6 +111,79 @@ router.delete('/newspapers/:date', requireAdmin, async (req, res) => {
     return res.json({ ok: true, message: `Deleted edition for ${date}` });
   } catch (err) {
     return res.status(500).json({ error: err.message || 'Failed to delete edition' });
+  }
+});
+
+router.put('/pricing', requireAdmin, async (req, res) => {
+  try {
+    const monthlyInr = Number(req.body?.monthlyInr);
+    const quarterlyInr = Number(req.body?.quarterlyInr);
+    const yearlyInr = Number(req.body?.yearlyInr);
+
+    if (
+      !Number.isFinite(monthlyInr) ||
+      !Number.isFinite(quarterlyInr) ||
+      !Number.isFinite(yearlyInr) ||
+      monthlyInr < 1 ||
+      quarterlyInr < 1 ||
+      yearlyInr < 1
+    ) {
+      return res.status(400).json({ error: 'All subscription amounts must be valid numbers of at least ₹1.' });
+    }
+
+    const updated = await SubscriptionConfig.findOneAndUpdate(
+      { key: 'default' },
+      {
+        key: 'default',
+        monthlyInr: Math.round(monthlyInr * 100) / 100,
+        quarterlyInr: Math.round(quarterlyInr * 100) / 100,
+        yearlyInr: Math.round(yearlyInr * 100) / 100,
+      },
+      { new: true, upsert: true, setDefaultsOnInsert: true }
+    ).lean();
+
+    return res.json({
+      ok: true,
+      pricing: {
+        monthlyInr: updated.monthlyInr,
+        quarterlyInr: updated.quarterlyInr,
+        yearlyInr: updated.yearlyInr,
+      },
+    });
+  } catch (err) {
+    return res.status(500).json({ error: err.message || 'Failed to update subscription pricing' });
+  }
+});
+
+router.patch('/advertise/:id', requireAdmin, async (req, res) => {
+  try {
+    const status = String(req.body?.status || '').trim();
+    if (!['new', 'contacted', 'closed'].includes(status)) {
+      return res.status(400).json({ error: 'Invalid status' });
+    }
+    const updated = await AdvertiseInquiry.findByIdAndUpdate(
+      req.params.id,
+      { status },
+      { new: true }
+    ).lean();
+    if (!updated) {
+      return res.status(404).json({ error: 'Inquiry not found' });
+    }
+    return res.json({ ok: true, inquiry: updated });
+  } catch (err) {
+    return res.status(500).json({ error: err.message || 'Failed to update inquiry' });
+  }
+});
+
+router.delete('/advertise/:id', requireAdmin, async (req, res) => {
+  try {
+    const deleted = await AdvertiseInquiry.findByIdAndDelete(req.params.id).lean();
+    if (!deleted) {
+      return res.status(404).json({ error: 'Inquiry not found' });
+    }
+    return res.json({ ok: true });
+  } catch (err) {
+    return res.status(500).json({ error: err.message || 'Failed to delete inquiry' });
   }
 });
 

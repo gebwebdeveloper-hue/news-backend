@@ -7,6 +7,8 @@ const userSchema = new mongoose.Schema(
     passwordHash: { type: String, required: false },
     googleId: { type: String, default: null, index: true },
     avatar: { type: String, default: null },
+    resetCodeHash: { type: String, default: null },
+    resetCodeExpiresAt: { type: Date, default: null },
     subscription: {
       active: { type: Boolean, default: false },
       plan: { type: String, default: null },

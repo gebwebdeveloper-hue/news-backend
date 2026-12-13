@@ -3,6 +3,7 @@ import multer from 'multer';
 import cloudinary from '../config/cloudinary.js';
 import Newspaper from '../models/Newspaper.js';
 import Purchase from '../models/Purchase.js';
+import { getSubscriptionPricing } from '../models/SubscriptionConfig.js';
 import { optionalAuth, requireAdmin } from '../middleware/auth.js';
 
 const router = express.Router();
@@ -84,11 +85,12 @@ router.get('/:date', optionalAuth, async (req, res) => {
     }
 
     if (!unlocked) {
+      const pricing = await getSubscriptionPricing();
       return res.json({
         unlocked: false,
         date: paper.date,
         title: paper.title,
-        pricing: { monthlyInr: 59, singleInr: 2.5 },
+        pricing,
       });
     }
 

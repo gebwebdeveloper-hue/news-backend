@@ -1,8 +1,10 @@
+import crypto from 'crypto';
 import express from 'express';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import User from '../models/User.js';
 import { requireAuth } from '../middleware/auth.js';
+import { sendWelcomeEmail, sendPasswordResetEmail } from '../utils/email.js';
 
 const router = express.Router();
 
@@ -35,6 +37,8 @@ router.post('/register', async (req, res) => {
     const passwordHash = await bcrypt.hash(password, 10);
     const user = await User.create({ name: name.trim(), email: email.toLowerCase().trim(), passwordHash });
     const token = signToken(user._id);
+
+    sendWelcomeEmail({ to: user.email, name: user.name }).catch(() => {});
 
     return res.status(201).json({ token, user: serializeUser(user) });
   } catch (err) {
@@ -91,7 +95,9 @@ router.post('/google', async (req, res) => {
 
     const email = info.email.toLowerCase().trim();
     let user = await User.findOne({ $or: [{ googleId: info.sub }, { email }] });
+    let isNewUser = false;
     if (!user) {
+      isNewUser = true;
       user = await User.create({
         name: info.name || email.split('@')[0],
         email,
@@ -104,10 +110,75 @@ router.post('/google', async (req, res) => {
       await user.save();
     }
 
+    if (isNewUser) {
+      sendWelcomeEmail({ to: user.email, name: user.name }).catch(() => {});
+    }
+
     const token = signToken(user._id);
     return res.json({ token, user: serializeUser(user) });
   } catch (err) {
     return res.status(500).json({ error: err.message || 'Google login failed' });
+  }
+});
+
+router.post('/forgot-password', async (req, res) => {
+  try {
+    const normalizedEmail = String(req.body?.email || '').toLowerCase().trim();
+    if (!normalizedEmail) {
+      return res.status(400).json({ error: 'Email is required' });
+    }
+
+    const user = await User.findOne({ email: normalizedEmail });
+    if (user) {
+      const code = String(crypto.randomInt(100000, 1000000));
+      user.resetCodeHash = crypto.createHash('sha256').update(code).digest('hex');
+      user.resetCodeExpiresAt = new Date(Date.now() + 15 * 60 * 1000);
+      await user.save();
+
+      await sendPasswordResetEmail({ to: user.email, name: user.name, code });
+    }
+
+    return res.json({
+      ok: true,
+      message: 'If an account exists for this email, a 6-digit reset code has been sent.',
+    });
+  } catch (err) {
+    return res.status(500).json({ error: err.message || 'Failed to send reset code' });
+  }
+});
+
+router.post('/reset-password', async (req, res) => {
+  try {
+    const normalizedEmail = String(req.body?.email || '').toLowerCase().trim();
+    const code = String(req.body?.code || '').trim();
+    const newPassword = String(req.body?.newPassword || '');
+
+    if (!normalizedEmail || !code || newPassword.length < 6) {
+      return res.status(400).json({
+        error: 'Email, 6-digit reset code, and new password (min 6 chars) are required',
+      });
+    }
+
+    const user = await User.findOne({ email: normalizedEmail });
+    const codeHash = crypto.createHash('sha256').update(code).digest('hex');
+    if (
+      !user ||
+      !user.resetCodeHash ||
+      !user.resetCodeExpiresAt ||
+      user.resetCodeHash !== codeHash ||
+      new Date(user.resetCodeExpiresAt) < new Date()
+    ) {
+      return res.status(400).json({ error: 'Invalid or expired reset code' });
+    }
+
+    user.passwordHash = await bcrypt.hash(newPassword, 10);
+    user.resetCodeHash = null;
+    user.resetCodeExpiresAt = null;
+    await user.save();
+
+    return res.json({ ok: true, message: 'Password updated successfully. Please sign in.' });
+  } catch (err) {
+    return res.status(500).json({ error: err.message || 'Failed to reset password' });
   }
 });
 

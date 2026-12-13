@@ -3,7 +3,7 @@ import mongoose from 'mongoose';
 const purchaseSchema = new mongoose.Schema(
   {
     userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
-    plan: { type: String, enum: ['monthly', 'single'], required: true },
+    plan: { type: String, enum: ['monthly', 'quarterly', 'yearly', 'single'], required: true },
     newspaperDate: { type: String, default: null },
     amountInr: { type: Number, required: true },
     razorpayOrderId: { type: String, required: true, unique: true },
