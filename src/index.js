@@ -9,6 +9,7 @@ import adminRoutes from './routes/admin.js';
 import homeRoutes from './routes/home.js';
 import gamesRoutes from './routes/games.js';
 import contactRoutes from './routes/contact.js';
+import writersRoutes from './routes/writers.js';
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -30,6 +31,7 @@ app.use('/api/newspapers', newspaperRoutes);
 app.use('/api/payments', paymentRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/contact', contactRoutes);
+app.use('/api/writers', writersRoutes);
 app.use('/api/home', homeRoutes);
 app.use('/api/games', gamesRoutes);
 
