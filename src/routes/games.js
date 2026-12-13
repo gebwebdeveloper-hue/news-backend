@@ -1,8 +1,41 @@
 import express from 'express';
 import GameSettings from '../models/GameSettings.js';
-import { requireAdmin } from '../middleware/auth.js';
+import XoMatch from '../models/XoMatch.js';
+import { requireAdmin, requireAuth } from '../middleware/auth.js';
 
 const router = express.Router();
+
+const XO_WIN_LINES = [
+  [0, 1, 2],
+  [3, 4, 5],
+  [6, 7, 8],
+  [0, 3, 6],
+  [1, 4, 7],
+  [2, 5, 8],
+  [0, 4, 8],
+  [2, 4, 6],
+];
+
+function evaluateXoBoard(board) {
+  for (const [a, b, c] of XO_WIN_LINES) {
+    if (board[a] && board[a] === board[b] && board[a] === board[c]) {
+      return { winner: board[a], line: [a, b, c] };
+    }
+  }
+  if (board.every((cell) => cell === 'X' || cell === 'O')) {
+    return { winner: 'draw', line: [] };
+  }
+  return null;
+}
+
+function generateRoomCode() {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let code = '';
+  for (let i = 0; i < 6; i += 1) {
+    code += chars[Math.floor(Math.random() * chars.length)];
+  }
+  return code;
+}
 
 const DEFAULT_ENABLED_GAMES = {
   xo: true,
@@ -137,6 +170,163 @@ router.put('/admin', requireAdmin, async (req, res) => {
     });
   } catch (err) {
     return res.status(500).json({ error: err.message || 'Failed to update games settings' });
+  }
+});
+
+router.post('/xo/create', requireAuth, async (req, res) => {
+  try {
+    const playerId = String(req.body?.playerId || '').trim();
+    const playerName = String(req.body?.playerName || 'Player X').trim() || 'Player X';
+    if (!playerId) {
+      return res.status(400).json({ error: 'playerId is required' });
+    }
+
+    let roomCode = generateRoomCode();
+    for (let i = 0; i < 5; i += 1) {
+      // Ensure room code is unique among active matches
+      // eslint-disable-next-line no-await-in-loop
+      const exists = await XoMatch.exists({ roomCode });
+      if (!exists) break;
+      roomCode = generateRoomCode();
+    }
+
+    const match = await XoMatch.create({
+      roomCode,
+      board: Array(9).fill(''),
+      playerXId: playerId,
+      playerXName: playerName,
+      turn: 'X',
+      status: 'waiting',
+    });
+
+    return res.status(201).json({ match });
+  } catch (err) {
+    return res.status(500).json({ error: err.message || 'Failed to create room' });
+  }
+});
+
+router.post('/xo/join', requireAuth, async (req, res) => {
+  try {
+    const roomCode = String(req.body?.roomCode || '').toUpperCase().trim();
+    const playerId = String(req.body?.playerId || '').trim();
+    const playerName = String(req.body?.playerName || 'Player O').trim() || 'Player O';
+    if (!roomCode || !playerId) {
+      return res.status(400).json({ error: 'Room code and playerId are required' });
+    }
+
+    const match = await XoMatch.findOne({ roomCode });
+    if (!match) {
+      return res.status(404).json({ error: 'Room not found' });
+    }
+
+    if (match.playerXId === playerId || match.playerOId === playerId) {
+      return res.json({ match });
+    }
+
+    if (match.playerOId) {
+      return res.status(409).json({ error: 'Room is already full' });
+    }
+
+    match.playerOId = playerId;
+    match.playerOName = playerName;
+    match.status = 'playing';
+    await match.save();
+
+    return res.json({ match });
+  } catch (err) {
+    return res.status(500).json({ error: err.message || 'Failed to join room' });
+  }
+});
+
+router.get('/xo/:roomCode', async (req, res) => {
+  try {
+    const roomCode = String(req.params.roomCode || '').toUpperCase().trim();
+    const match = await XoMatch.findOne({ roomCode }).lean();
+    if (!match) {
+      return res.status(404).json({ error: 'Room not found' });
+    }
+    return res.json({ match });
+  } catch (err) {
+    return res.status(500).json({ error: err.message || 'Failed to fetch room' });
+  }
+});
+
+router.post('/xo/:roomCode/move', requireAuth, async (req, res) => {
+  try {
+    const roomCode = String(req.params.roomCode || '').toUpperCase().trim();
+    const playerId = String(req.body?.playerId || '').trim();
+    const index = Number(req.body?.index);
+
+    if (!playerId || !Number.isInteger(index) || index < 0 || index > 8) {
+      return res.status(400).json({ error: 'Invalid move parameters' });
+    }
+
+    const match = await XoMatch.findOne({ roomCode });
+    if (!match) {
+      return res.status(404).json({ error: 'Room not found' });
+    }
+    if (match.status !== 'playing') {
+      return res.status(400).json({ error: 'Match is not active' });
+    }
+
+    const symbol =
+      match.playerXId === playerId ? 'X' : match.playerOId === playerId ? 'O' : null;
+    if (!symbol) {
+      return res.status(403).json({ error: 'You are not a player in this match' });
+    }
+    if (match.turn !== symbol) {
+      return res.status(400).json({ error: 'Not your turn' });
+    }
+    if (match.board[index]) {
+      return res.status(400).json({ error: 'Cell is already occupied' });
+    }
+
+    const nextBoard = [...match.board];
+    nextBoard[index] = symbol;
+    match.board = nextBoard;
+
+    const outcome = evaluateXoBoard(nextBoard);
+    if (outcome) {
+      match.status = 'finished';
+      match.winner = outcome.winner;
+      match.winningLine = outcome.line;
+    } else {
+      match.turn = symbol === 'X' ? 'O' : 'X';
+    }
+
+    await match.save();
+    return res.json({ match });
+  } catch (err) {
+    return res.status(500).json({ error: err.message || 'Failed to record move' });
+  }
+});
+
+router.post('/xo/:roomCode/rematch', requireAuth, async (req, res) => {
+  try {
+    const roomCode = String(req.params.roomCode || '').toUpperCase().trim();
+    const playerId = String(req.body?.playerId || '').trim();
+
+    const match = await XoMatch.findOne({ roomCode });
+    if (!match) {
+      return res.status(404).json({ error: 'Room not found' });
+    }
+    if (match.playerXId !== playerId && match.playerOId !== playerId) {
+      return res.status(403).json({ error: 'Not a player in this match' });
+    }
+    if (!match.playerOId) {
+      return res.status(400).json({ error: 'Waiting for second player to join' });
+    }
+
+    match.board = Array(9).fill('');
+    match.winner = '';
+    match.winningLine = [];
+    match.turn = 'X';
+    match.status = 'playing';
+    await match.save();
+
+    return res.json({ match });
+  } catch (err) {
+    return res.status(500).json({ error: err.message || 'Failed to restart match' });
   }
 });
 
