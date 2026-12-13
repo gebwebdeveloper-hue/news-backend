@@ -150,6 +150,25 @@ export async function sendPasswordResetEmail({ to, name, code }) {
   });
 }
 
+export async function sendEmailVerificationOtp({ to, name, code }) {
+  const safeName = escapeHtml(name || 'Reader');
+  return sendEmail({
+    to,
+    subject: 'Email Verification OTP | Lekhak Darpan',
+    html: wrapEmailLayout(
+      'Verify Your Email Address',
+      `
+        <p>Dear ${safeName},</p>
+        <p>Thank you for signing in to <strong>Lekhak Darpan</strong>. Enter the 6-digit OTP below to verify your email address. This code expires in <strong>15 minutes</strong>.</p>
+        <div style="margin:18px 0; padding:14px 18px; background:#fbf5e8; border:1px dashed #8b0c10; border-radius:8px; text-align:center; font-size:26px; font-weight:800; letter-spacing:6px; color:#8b0c10;">
+          ${escapeHtml(code)}
+        </div>
+        <p style="font-size:13px; color:#6b523b;">If you did not create an account on Lekhak Darpan, you can safely ignore this email.</p>
+      `
+    ),
+  });
+}
+
 export async function sendContactOrInquiryEmail({ type = 'Advertise Inquiry', name, contact, placement, message }) {
   const trimmedContact = String(contact || '').trim();
   const isEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedContact);

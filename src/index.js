@@ -1,7 +1,9 @@
 import 'dotenv/config';
 import express from 'express';
 import cors from 'cors';
+import bcrypt from 'bcryptjs';
 import { connectDB } from './config/db.js';
+import User from './models/User.js';
 import authRoutes from './routes/auth.js';
 import newspaperRoutes from './routes/newspapers.js';
 import paymentRoutes from './routes/payments.js';
@@ -37,8 +39,24 @@ app.use('/api/ads', adsRoutes);
 app.use('/api/home', homeRoutes);
 app.use('/api/games', gamesRoutes);
 
+async function ensureRazorpayTestUser() {
+  const email = 'razorpaytest@lekhakdarpan.in';
+  const existing = await User.exists({ email });
+  if (!existing) {
+    const passwordHash = await bcrypt.hash('Razorpay@Test2026', 10);
+    await User.create({
+      name: 'Razorpay Reviewer',
+      email,
+      passwordHash,
+    });
+  }
+}
+
 connectDB()
-  .then(() => {
+  .then(async () => {
+    await ensureRazorpayTestUser().catch((err) => {
+      console.error('Failed to seed Razorpay test user:', err.message);
+    });
     app.listen(PORT, () => {
       console.log(`Server running on http://localhost:${PORT}`);
     });

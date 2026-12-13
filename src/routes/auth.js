@@ -4,7 +4,11 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import User from '../models/User.js';
 import { requireAuth } from '../middleware/auth.js';
-import { sendWelcomeEmail, sendPasswordResetEmail } from '../utils/email.js';
+import {
+  sendWelcomeEmail,
+  sendPasswordResetEmail,
+  sendEmailVerificationOtp,
+} from '../utils/email.js';
 
 const router = express.Router();
 
@@ -23,6 +27,18 @@ function serializeUser(user) {
   };
 }
 
+function hashCode(code) {
+  return crypto.createHash('sha256').update(String(code)).digest('hex');
+}
+
+async function issueEmailOtp(user) {
+  const code = String(crypto.randomInt(100000, 1000000));
+  user.emailOtpHash = hashCode(code);
+  user.emailOtpExpiresAt = new Date(Date.now() + 15 * 60 * 1000);
+  await user.save();
+  await sendEmailVerificationOtp({ to: user.email, name: user.name, code });
+}
+
 router.post('/register', async (req, res) => {
   try {
     const { name, email, password } = req.body;
@@ -30,20 +46,105 @@ router.post('/register', async (req, res) => {
       return res.status(400).json({ error: 'Name, valid email, and password (min 6 chars) are required' });
     }
 
-    const existing = await User.findOne({ email: email.toLowerCase().trim() });
-    if (existing) {
-      return res.status(409).json({ error: 'An account with this email already exists' });
+    const normalizedEmail = email.toLowerCase().trim();
+    const passwordHash = await bcrypt.hash(password, 10);
+    const existing = await User.findOne({ email: normalizedEmail });
+
+    if (existing && existing.emailVerified !== false) {
+      return res.status(409).json({ error: 'An account with this email already exists. Please login.' });
     }
 
-    const passwordHash = await bcrypt.hash(password, 10);
-    const user = await User.create({ name: name.trim(), email: email.toLowerCase().trim(), passwordHash });
-    const token = signToken(user._id);
+    let user = existing;
+    let statusCode = 200;
+    if (!user) {
+      statusCode = 201;
+      user = new User({
+        name: name.trim(),
+        email: normalizedEmail,
+        passwordHash,
+        emailVerified: false,
+      });
+    } else {
+      user.name = name.trim();
+      user.passwordHash = passwordHash;
+      user.emailVerified = false;
+    }
+
+    await issueEmailOtp(user);
+
+    return res.status(statusCode).json({
+      requiresVerification: true,
+      email: user.email,
+      message: 'A 6-digit verification OTP has been sent to your email.',
+    });
+  } catch (err) {
+    return res.status(500).json({ error: err.message || 'Sign in failed' });
+  }
+});
+
+router.post('/verify-email', async (req, res) => {
+  try {
+    const normalizedEmail = String(req.body?.email || '').toLowerCase().trim();
+    const code = String(req.body?.code || '').trim();
+    if (!normalizedEmail || !code) {
+      return res.status(400).json({ error: 'Email and 6-digit verification OTP are required' });
+    }
+
+    const user = await User.findOne({ email: normalizedEmail });
+    if (!user) {
+      return res.status(404).json({ error: 'Account not found' });
+    }
+    if (user.emailVerified !== false) {
+      const token = signToken(user._id);
+      return res.json({ token, user: serializeUser(user) });
+    }
+
+    if (
+      !user.emailOtpHash ||
+      !user.emailOtpExpiresAt ||
+      user.emailOtpHash !== hashCode(code) ||
+      new Date(user.emailOtpExpiresAt) < new Date()
+    ) {
+      return res.status(400).json({ error: 'Invalid or expired verification OTP' });
+    }
+
+    user.emailVerified = true;
+    user.emailOtpHash = null;
+    user.emailOtpExpiresAt = null;
+    await user.save();
 
     sendWelcomeEmail({ to: user.email, name: user.name }).catch(() => {});
 
-    return res.status(201).json({ token, user: serializeUser(user) });
+    const token = signToken(user._id);
+    return res.json({ token, user: serializeUser(user) });
   } catch (err) {
-    return res.status(500).json({ error: err.message || 'Registration failed' });
+    return res.status(500).json({ error: err.message || 'Email verification failed' });
+  }
+});
+
+router.post('/resend-otp', async (req, res) => {
+  try {
+    const normalizedEmail = String(req.body?.email || '').toLowerCase().trim();
+    if (!normalizedEmail) {
+      return res.status(400).json({ error: 'Email is required' });
+    }
+
+    const user = await User.findOne({ email: normalizedEmail });
+    if (!user) {
+      return res.status(404).json({ error: 'Account not found' });
+    }
+    if (user.emailVerified !== false) {
+      return res.status(400).json({ error: 'Email is already verified. Please login.' });
+    }
+
+    await issueEmailOtp(user);
+
+    return res.json({
+      ok: true,
+      message: 'A new 6-digit verification OTP has been sent to your email.',
+    });
+  } catch (err) {
+    return res.status(500).json({ error: err.message || 'Failed to resend OTP' });
   }
 });
 
@@ -67,6 +168,15 @@ router.post('/login', async (req, res) => {
       return res.status(401).json({ error: 'Invalid email or password' });
     }
 
+    if (user.emailVerified === false) {
+      await issueEmailOtp(user);
+      return res.status(403).json({
+        error: 'Please verify your email via the 6-digit OTP sent to your inbox.',
+        requiresVerification: true,
+        email: user.email,
+      });
+    }
+
     const token = signToken(user._id);
     return res.json({ token, user: serializeUser(user) });
   } catch (err) {
@@ -76,7 +186,7 @@ router.post('/login', async (req, res) => {
 
 router.post('/google', async (req, res) => {
   try {
-    const { credential } = req.body;
+    const { credential, mode } = req.body;
     if (!credential) {
       return res.status(400).json({ error: 'Google credential token is required' });
     }
@@ -96,6 +206,11 @@ router.post('/google', async (req, res) => {
 
     const email = info.email.toLowerCase().trim();
     let user = await User.findOne({ $or: [{ googleId: info.sub }, { email }] });
+    if (mode === 'register' && user && user.emailVerified !== false) {
+      return res.status(409).json({
+        error: 'An account with this email already exists. Please login instead.',
+      });
+    }
     let isNewUser = false;
     if (!user) {
       isNewUser = true;
@@ -104,10 +219,14 @@ router.post('/google', async (req, res) => {
         email,
         googleId: info.sub,
         avatar: info.picture || null,
+        emailVerified: true,
       });
-    } else if (!user.googleId) {
-      user.googleId = info.sub;
+    } else if (!user.googleId || user.emailVerified === false) {
+      if (!user.googleId) user.googleId = info.sub;
       if (!user.avatar && info.picture) user.avatar = info.picture;
+      user.emailVerified = true;
+      user.emailOtpHash = null;
+      user.emailOtpExpiresAt = null;
       await user.save();
     }
 
