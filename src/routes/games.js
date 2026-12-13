@@ -154,11 +154,16 @@ router.put('/admin', requireAdmin, async (req, res) => {
     }
 
     if (Array.isArray(quizQuestions)) {
-      doc.quizQuestions = quizQuestions.map((item, idx) => ({
-        id: String(item?.id || `q_${Date.now()}_${idx}`),
-        bn: normalizeLocalizedQuestion(item?.bn),
-        en: normalizeLocalizedQuestion(item?.en),
-      }));
+      doc.quizQuestions = quizQuestions.map((item, idx) => {
+        const parsedStage = Number(item?.stage);
+        const stage = Number.isInteger(parsedStage) && parsedStage >= 1 && parsedStage <= 5 ? parsedStage : 1;
+        return {
+          id: String(item?.id || `q_${Date.now()}_${idx}`),
+          stage,
+          bn: normalizeLocalizedQuestion(item?.bn),
+          en: normalizeLocalizedQuestion(item?.en),
+        };
+      });
     }
 
     await doc.save();
@@ -327,6 +332,37 @@ router.post('/xo/:roomCode/rematch', requireAuth, async (req, res) => {
     return res.json({ match });
   } catch (err) {
     return res.status(500).json({ error: err.message || 'Failed to restart match' });
+  }
+});
+
+router.post('/quiz/complete-stage', requireAuth, async (req, res) => {
+  try {
+    const stage = Number(req.body?.stage);
+    const score = Number(req.body?.score);
+    const total = Number(req.body?.total);
+
+    if (!Number.isInteger(stage) || stage < 1 || stage > 5 || !Number.isFinite(total) || total <= 0) {
+      return res.status(400).json({ error: 'Invalid stage or score payload' });
+    }
+
+    const currentUnlocked = Number(req.user.quizUnlockedStage) || 1;
+    const passed = score / total >= 0.5;
+    let nextUnlocked = currentUnlocked;
+
+    if (passed && stage >= currentUnlocked && currentUnlocked < 5) {
+      nextUnlocked = Math.min(5, stage + 1);
+      req.user.quizUnlockedStage = nextUnlocked;
+      await req.user.save();
+    }
+
+    return res.json({
+      ok: true,
+      passed,
+      percentage: Math.round((score / total) * 100),
+      quizUnlockedStage: nextUnlocked,
+    });
+  } catch (err) {
+    return res.status(500).json({ error: err.message || 'Failed to record stage result' });
   }
 });
 

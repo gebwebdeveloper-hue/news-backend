@@ -9,6 +9,7 @@ const userSchema = new mongoose.Schema(
     avatar: { type: String, default: null },
     resetCodeHash: { type: String, default: null },
     resetCodeExpiresAt: { type: Date, default: null },
+    quizUnlockedStage: { type: Number, default: 1, min: 1, max: 5 },
     subscription: {
       active: { type: Boolean, default: false },
       plan: { type: String, default: null },

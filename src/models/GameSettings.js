@@ -12,6 +12,7 @@ const localizedQuestionSchema = new mongoose.Schema(
 const quizQuestionSchema = new mongoose.Schema(
   {
     id: { type: String, required: true },
+    stage: { type: Number, default: 1, min: 1, max: 5 },
     bn: { type: localizedQuestionSchema, required: true },
     en: { type: localizedQuestionSchema, required: true },
   },

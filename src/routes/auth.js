@@ -17,6 +17,7 @@ function serializeUser(user) {
     id: user._id,
     name: user.name,
     email: user.email,
+    quizUnlockedStage: Number(user.quizUnlockedStage) || 1,
     hasActiveSubscription: user.hasActiveSubscription(),
     subscription: user.subscription,
   };
