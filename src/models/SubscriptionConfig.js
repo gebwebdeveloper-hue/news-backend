@@ -13,6 +13,7 @@ const subscriptionConfigSchema = new mongoose.Schema(
     quarterlyInr: { type: Number, required: true, min: 1, default: DEFAULT_PRICING.quarterlyInr },
     yearlyInr: { type: Number, required: true, min: 1, default: DEFAULT_PRICING.yearlyInr },
     latestBannerImageUrl: { type: String, default: '' },
+    latestBannerMobileImageUrl: { type: String, default: '' },
   },
   { timestamps: true }
 );
@@ -21,12 +22,13 @@ const SubscriptionConfig = mongoose.model('SubscriptionConfig', subscriptionConf
 
 export async function getSubscriptionPricing() {
   const doc = await SubscriptionConfig.findOne({ key: 'default' }).lean();
-  if (!doc) return { ...DEFAULT_PRICING, latestBannerImageUrl: '' };
+  if (!doc) return { ...DEFAULT_PRICING, latestBannerImageUrl: '', latestBannerMobileImageUrl: '' };
   return {
     monthlyInr: Number(doc.monthlyInr) || DEFAULT_PRICING.monthlyInr,
     quarterlyInr: Number(doc.quarterlyInr) || DEFAULT_PRICING.quarterlyInr,
     yearlyInr: Number(doc.yearlyInr) || DEFAULT_PRICING.yearlyInr,
     latestBannerImageUrl: doc.latestBannerImageUrl || '',
+    latestBannerMobileImageUrl: doc.latestBannerMobileImageUrl || '',
   };
 }
 

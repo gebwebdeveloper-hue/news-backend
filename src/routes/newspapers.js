@@ -80,6 +80,7 @@ router.get('/calendar', async (_req, res) => {
     return res.json({
       editions,
       latestBannerImageUrl: pricing.latestBannerImageUrl || '',
+      latestBannerMobileImageUrl: pricing.latestBannerMobileImageUrl || '',
     });
   } catch (err) {
     return res.status(500).json({ error: err.message || 'Failed to load newspaper calendar' });
@@ -246,6 +247,10 @@ router.post('/admin/upload', requireAdmin, upload.single('pdf'), async (req, res
 router.put('/admin/latest-banner', requireAdmin, imageUpload.single('banner'), async (req, res) => {
   try {
     const reset = req.body?.reset === 'true' || req.body?.reset === true;
+    const isMobile = req.body?.device === 'mobile';
+    const fieldName = isMobile ? 'latestBannerMobileImageUrl' : 'latestBannerImageUrl';
+    const publicId = isMobile ? 'latest-edition-banner-mobile' : 'latest-edition-banner';
+
     let nextUrl = '';
     if (!reset) {
       if (!req.file) {
@@ -254,20 +259,22 @@ router.put('/admin/latest-banner', requireAdmin, imageUpload.single('banner'), a
       const result = await uploadImageToCloudinary(
         req.file.buffer,
         'lekhak-darpan/subscription',
-        'latest-edition-banner'
+        publicId
       );
       nextUrl = result.secure_url || '';
     }
 
-    await SubscriptionConfig.findOneAndUpdate(
+    const updated = await SubscriptionConfig.findOneAndUpdate(
       { key: 'default' },
-      { $set: { latestBannerImageUrl: nextUrl } },
+      { $set: { [fieldName]: nextUrl } },
       { upsert: true, new: true }
-    );
+    ).lean();
 
+    const label = isMobile ? 'Mobile banner' : 'Desktop banner';
     return res.json({
-      message: reset ? 'Latest banner reset to default' : 'Latest banner updated successfully',
-      latestBannerImageUrl: nextUrl,
+      message: reset ? `${label} reset to default` : `${label} updated successfully`,
+      latestBannerImageUrl: updated?.latestBannerImageUrl || '',
+      latestBannerMobileImageUrl: updated?.latestBannerMobileImageUrl || '',
     });
   } catch (err) {
     return res.status(500).json({ error: err.message || 'Failed to update latest banner' });
