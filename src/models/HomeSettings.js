@@ -16,6 +16,8 @@ const slideSchema = new mongoose.Schema(
     id: { type: Number, required: true },
     bgImageUrl: { type: String, default: '/Vintage Library Bookshelf Background.png' },
     bgCloudinaryPublicId: { type: String, default: null },
+    mobileBgImageUrl: { type: String, default: '' },
+    mobileBgCloudinaryPublicId: { type: String, default: null },
     bn: { type: localizedSlideSchema, required: true },
     en: { type: localizedSlideSchema, required: true },
   },
@@ -27,6 +29,8 @@ const homeSettingsSchema = new mongoose.Schema(
     key: { type: String, default: 'main', unique: true },
     bgImageUrl: { type: String, default: '/Vintage Library Bookshelf Background.png' },
     bgCloudinaryPublicId: { type: String, default: null },
+    mobileBgImageUrl: { type: String, default: '' },
+    mobileBgCloudinaryPublicId: { type: String, default: null },
     slides: { type: [slideSchema], default: [] },
   },
   { timestamps: true }

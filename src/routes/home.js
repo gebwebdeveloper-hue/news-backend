@@ -76,12 +76,15 @@ const upload = multer({
   },
 });
 
-function uploadHeroImageToCloudinary(buffer, slideIndex = 0) {
+function uploadHeroImageToCloudinary(buffer, slideIndex = 0, variant = 'desktop') {
   return new Promise((resolve, reject) => {
     const stream = cloudinary.uploader.upload_stream(
       {
         folder: 'lekhak-darpan/home',
-        public_id: `hero-bg-slide-${slideIndex + 1}`,
+        public_id:
+          variant === 'mobile'
+            ? `hero-bg-mobile-slide-${slideIndex + 1}`
+            : `hero-bg-slide-${slideIndex + 1}`,
         resource_type: 'image',
         overwrite: true,
       },
@@ -130,6 +133,8 @@ router.put('/admin', requireAdmin, upload.any(), async (req, res) => {
       id: Number(s.id) || idx + 1,
       bgImageUrl: s.bgImageUrl || doc.bgImageUrl || DEFAULT_BG_URL,
       bgCloudinaryPublicId: s.bgCloudinaryPublicId || null,
+      mobileBgImageUrl: s.mobileBgImageUrl || '',
+      mobileBgCloudinaryPublicId: s.mobileBgCloudinaryPublicId || null,
       bn: s.bn,
       en: s.en,
     }));
@@ -145,6 +150,8 @@ router.put('/admin', requireAdmin, upload.any(), async (req, res) => {
           id: Number(s.id) || idx + 1,
           bgImageUrl: s.bgImageUrl || existing?.bgImageUrl || doc.bgImageUrl || DEFAULT_BG_URL,
           bgCloudinaryPublicId: existing?.bgCloudinaryPublicId || null,
+          mobileBgImageUrl: s.mobileBgImageUrl ?? existing?.mobileBgImageUrl ?? '',
+          mobileBgCloudinaryPublicId: existing?.mobileBgCloudinaryPublicId || null,
           bn: {
             titleHighlight: String(s.bn?.titleHighlight || '').trim(),
             titleMain: String(s.bn?.titleMain || '').trim(),
@@ -175,15 +182,38 @@ router.put('/admin', requireAdmin, upload.any(), async (req, res) => {
       }
     }
 
+    if (req.body?.resetMobileBgIndices) {
+      const resetMobIndices = JSON.parse(req.body.resetMobileBgIndices);
+      if (Array.isArray(resetMobIndices)) {
+        resetMobIndices.forEach((idx) => {
+          if (nextSlides[idx]) {
+            nextSlides[idx].mobileBgImageUrl = '';
+            nextSlides[idx].mobileBgCloudinaryPublicId = null;
+          }
+        });
+      }
+    }
+
     const uploadedFiles = Array.isArray(req.files) ? req.files : [];
     for (const file of uploadedFiles) {
-      const match = /^bgImage_(\d+)$/.exec(file.fieldname);
-      if (!match) continue;
-      const slideIndex = Number(match[1]);
-      if (!nextSlides[slideIndex]) continue;
-      const result = await uploadHeroImageToCloudinary(file.buffer, slideIndex);
-      nextSlides[slideIndex].bgImageUrl = result.secure_url;
-      nextSlides[slideIndex].bgCloudinaryPublicId = result.public_id;
+      const desktopMatch = /^bgImage_(\d+)$/.exec(file.fieldname);
+      if (desktopMatch) {
+        const slideIndex = Number(desktopMatch[1]);
+        if (!nextSlides[slideIndex]) continue;
+        const result = await uploadHeroImageToCloudinary(file.buffer, slideIndex, 'desktop');
+        nextSlides[slideIndex].bgImageUrl = result.secure_url;
+        nextSlides[slideIndex].bgCloudinaryPublicId = result.public_id;
+        continue;
+      }
+
+      const mobileMatch = /^mobileBgImage_(\d+)$/.exec(file.fieldname);
+      if (mobileMatch) {
+        const slideIndex = Number(mobileMatch[1]);
+        if (!nextSlides[slideIndex]) continue;
+        const result = await uploadHeroImageToCloudinary(file.buffer, slideIndex, 'mobile');
+        nextSlides[slideIndex].mobileBgImageUrl = result.secure_url;
+        nextSlides[slideIndex].mobileBgCloudinaryPublicId = result.public_id;
+      }
     }
 
     doc.slides = nextSlides;
