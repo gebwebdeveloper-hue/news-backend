@@ -57,7 +57,7 @@ router.get('/overview', requireAdmin, async (_req, res) => {
         .sort({ date: -1 })
         .lean(),
       User.find({})
-        .select('name email subscription createdAt')
+        .select('name firstName lastName phone email subscription createdAt')
         .sort({ createdAt: -1 })
         .limit(50)
         .lean(),
@@ -184,6 +184,174 @@ router.delete('/advertise/:id', requireAdmin, async (req, res) => {
     return res.json({ ok: true });
   } catch (err) {
     return res.status(500).json({ error: err.message || 'Failed to delete inquiry' });
+  }
+});
+
+router.get('/crm', requireAdmin, async (_req, res) => {
+  try {
+    const now = new Date();
+    const [users, purchaseAgg] = await Promise.all([
+      User.find({})
+        .select(
+          'name firstName lastName phone email googleId emailVerified crmStatus crmNotes crmTags lastContactedAt subscription createdAt'
+        )
+        .sort({ createdAt: -1 })
+        .lean(),
+      Purchase.aggregate([
+        { $match: { status: 'paid' } },
+        {
+          $group: {
+            _id: '$userId',
+            totalSpent: { $sum: '$amountInr' },
+            orderCount: { $sum: 1 },
+            lastPurchaseAt: { $max: '$createdAt' },
+          },
+        },
+      ]),
+    ]);
+
+    const purchaseMap = new Map(
+      purchaseAgg.map((row) => [
+        String(row._id),
+        {
+          totalSpent: Number(row.totalSpent) || 0,
+          orderCount: Number(row.orderCount) || 0,
+          lastPurchaseAt: row.lastPurchaseAt || null,
+        },
+      ])
+    );
+
+    let withPhone = 0;
+    let activeSubscribers = 0;
+    let googleUsers = 0;
+    let totalRevenue = 0;
+
+    const contacts = users.map((u) => {
+      const stats = purchaseMap.get(String(u._id)) || {
+        totalSpent: 0,
+        orderCount: 0,
+        lastPurchaseAt: null,
+      };
+      const hasActiveSubscription = Boolean(
+        u.subscription?.active &&
+          u.subscription?.expiresAt &&
+          new Date(u.subscription.expiresAt) > now
+      );
+      if (u.phone) withPhone += 1;
+      if (hasActiveSubscription) activeSubscribers += 1;
+      if (u.googleId) googleUsers += 1;
+      totalRevenue += stats.totalSpent;
+
+      return {
+        _id: u._id,
+        name: u.name,
+        firstName: u.firstName || '',
+        lastName: u.lastName || '',
+        phone: u.phone || '',
+        email: u.email,
+        authMethod: u.googleId ? 'google' : 'email',
+        emailVerified: u.emailVerified !== false,
+        crmStatus: u.crmStatus || (hasActiveSubscription ? 'subscriber' : 'reader'),
+        crmNotes: u.crmNotes || '',
+        crmTags: Array.isArray(u.crmTags) ? u.crmTags : [],
+        lastContactedAt: u.lastContactedAt || null,
+        hasActiveSubscription,
+        subscription: u.subscription || null,
+        totalSpent: stats.totalSpent,
+        orderCount: stats.orderCount,
+        lastPurchaseAt: stats.lastPurchaseAt,
+        createdAt: u.createdAt,
+      };
+    });
+
+    return res.json({
+      contacts,
+      summary: {
+        totalContacts: contacts.length,
+        withPhone,
+        activeSubscribers,
+        googleUsers,
+        totalRevenue,
+      },
+    });
+  } catch (err) {
+    return res.status(500).json({ error: err.message || 'Failed to load CRM database' });
+  }
+});
+
+router.patch('/crm/:id', requireAdmin, async (req, res) => {
+  try {
+    const user = await User.findById(req.params.id);
+    if (!user) {
+      return res.status(404).json({ error: 'Contact not found' });
+    }
+
+    const { firstName, lastName, phone, crmStatus, crmNotes, crmTags, lastContactedAt } =
+      req.body || {};
+
+    if (firstName !== undefined) user.firstName = String(firstName).trim();
+    if (lastName !== undefined) user.lastName = String(lastName).trim();
+    if (firstName !== undefined || lastName !== undefined) {
+      const combined = `${user.firstName || ''} ${user.lastName || ''}`.trim();
+      if (combined) user.name = combined;
+    }
+
+    if (phone !== undefined) {
+      const trimmedPhone = String(phone).trim();
+      if (trimmedPhone) {
+        const digits = trimmedPhone.replace(/\D/g, '');
+        if (digits.length < 10 || digits.length > 15) {
+          return res.status(400).json({ error: 'Phone number must have 10 to 15 digits' });
+        }
+      }
+      user.phone = trimmedPhone;
+    }
+
+    if (crmStatus !== undefined) {
+      const validStatuses = ['lead', 'reader', 'subscriber', 'vip', 'inactive'];
+      if (!validStatuses.includes(crmStatus)) {
+        return res.status(400).json({ error: 'Invalid CRM status' });
+      }
+      user.crmStatus = crmStatus;
+    }
+
+    if (crmNotes !== undefined) {
+      user.crmNotes = String(crmNotes).trim();
+    }
+
+    if (crmTags !== undefined) {
+      const tags = Array.isArray(crmTags)
+        ? crmTags.map((t) => String(t).trim()).filter(Boolean)
+        : String(crmTags)
+            .split(',')
+            .map((t) => t.trim())
+            .filter(Boolean);
+      user.crmTags = Array.from(new Set(tags));
+    }
+
+    if (lastContactedAt !== undefined) {
+      user.lastContactedAt = lastContactedAt ? new Date(lastContactedAt) : null;
+    }
+
+    await user.save();
+
+    return res.json({
+      ok: true,
+      contact: {
+        _id: user._id,
+        name: user.name,
+        firstName: user.firstName || '',
+        lastName: user.lastName || '',
+        phone: user.phone || '',
+        email: user.email,
+        crmStatus: user.crmStatus,
+        crmNotes: user.crmNotes || '',
+        crmTags: user.crmTags || [],
+        lastContactedAt: user.lastContactedAt || null,
+      },
+    });
+  } catch (err) {
+    return res.status(500).json({ error: err.message || 'Failed to update contact' });
   }
 });
 

@@ -20,11 +20,19 @@ function serializeUser(user) {
   return {
     id: user._id,
     name: user.name,
+    firstName: user.firstName || '',
+    lastName: user.lastName || '',
+    phone: user.phone || '',
     email: user.email,
     quizUnlockedStage: Number(user.quizUnlockedStage) || 1,
     hasActiveSubscription: user.hasActiveSubscription(),
     subscription: user.subscription,
   };
+}
+
+function isValidPhone(phone) {
+  const digits = String(phone || '').replace(/\D/g, '');
+  return digits.length >= 10 && digits.length <= 15;
 }
 
 function hashCode(code) {
@@ -41,11 +49,21 @@ async function issueEmailOtp(user) {
 
 router.post('/register', async (req, res) => {
   try {
-    const { name, email, password } = req.body;
-    if (!name || !email || !password || password.length < 6) {
-      return res.status(400).json({ error: 'Name, valid email, and password (min 6 chars) are required' });
+    const { firstName, lastName, phone, email, password } = req.body;
+    const trimmedFirst = String(firstName || '').trim();
+    const trimmedLast = String(lastName || '').trim();
+    const trimmedPhone = String(phone || '').trim();
+
+    if (!trimmedFirst || !trimmedLast || !trimmedPhone || !email || !password || password.length < 6) {
+      return res.status(400).json({
+        error: 'First name, last name, phone number, valid email, and password (min 6 chars) are required',
+      });
+    }
+    if (!isValidPhone(trimmedPhone)) {
+      return res.status(400).json({ error: 'Please enter a valid phone number (10-15 digits)' });
     }
 
+    const fullName = `${trimmedFirst} ${trimmedLast}`.trim();
     const normalizedEmail = email.toLowerCase().trim();
     const passwordHash = await bcrypt.hash(password, 10);
     const existing = await User.findOne({ email: normalizedEmail });
@@ -59,13 +77,19 @@ router.post('/register', async (req, res) => {
     if (!user) {
       statusCode = 201;
       user = new User({
-        name: name.trim(),
+        name: fullName,
+        firstName: trimmedFirst,
+        lastName: trimmedLast,
+        phone: trimmedPhone,
         email: normalizedEmail,
         passwordHash,
         emailVerified: false,
       });
     } else {
-      user.name = name.trim();
+      user.name = fullName;
+      user.firstName = trimmedFirst;
+      user.lastName = trimmedLast;
+      user.phone = trimmedPhone;
       user.passwordHash = passwordHash;
       user.emailVerified = false;
     }
@@ -216,6 +240,8 @@ router.post('/google', async (req, res) => {
       isNewUser = true;
       user = await User.create({
         name: info.name || email.split('@')[0],
+        firstName: info.given_name || '',
+        lastName: info.family_name || '',
         email,
         googleId: info.sub,
         avatar: info.picture || null,
@@ -224,6 +250,8 @@ router.post('/google', async (req, res) => {
     } else if (!user.googleId || user.emailVerified === false) {
       if (!user.googleId) user.googleId = info.sub;
       if (!user.avatar && info.picture) user.avatar = info.picture;
+      if (!user.firstName && info.given_name) user.firstName = info.given_name;
+      if (!user.lastName && info.family_name) user.lastName = info.family_name;
       user.emailVerified = true;
       user.emailOtpHash = null;
       user.emailOtpExpiresAt = null;
@@ -299,6 +327,20 @@ router.post('/reset-password', async (req, res) => {
     return res.json({ ok: true, message: 'Password updated successfully. Please sign in.' });
   } catch (err) {
     return res.status(500).json({ error: err.message || 'Failed to reset password' });
+  }
+});
+
+router.post('/phone', requireAuth, async (req, res) => {
+  try {
+    const trimmedPhone = String(req.body?.phone || '').trim();
+    if (!isValidPhone(trimmedPhone)) {
+      return res.status(400).json({ error: 'Please enter a valid phone number (10-15 digits)' });
+    }
+    req.user.phone = trimmedPhone;
+    await req.user.save();
+    return res.json({ user: serializeUser(req.user) });
+  } catch (err) {
+    return res.status(500).json({ error: err.message || 'Failed to save phone number' });
   }
 });
 
