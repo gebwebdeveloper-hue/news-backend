@@ -137,6 +137,13 @@ router.put('/admin', requireAdmin, upload.any(), async (req, res) => {
       mobileBgImageUrl: s.mobileBgImageUrl || '',
       mobileBgMediaType: s.mobileBgMediaType || 'image',
       mobileBgCloudinaryPublicId: s.mobileBgCloudinaryPublicId || null,
+      colors: {
+        titleHighlight: s.colors?.titleHighlight || '#a31116',
+        titleMain: s.colors?.titleMain || '#17120d',
+        subtitle: s.colors?.subtitle || '#3a2c1e',
+        buttonBg: s.colors?.buttonBg || '#b23612',
+        buttonText: s.colors?.buttonText || '#fffaf0',
+      },
       bn: s.bn,
       en: s.en,
     }));
@@ -156,6 +163,13 @@ router.put('/admin', requireAdmin, upload.any(), async (req, res) => {
           mobileBgImageUrl: s.mobileBgImageUrl ?? existing?.mobileBgImageUrl ?? '',
           mobileBgMediaType: s.mobileBgMediaType || existing?.mobileBgMediaType || 'image',
           mobileBgCloudinaryPublicId: existing?.mobileBgCloudinaryPublicId || null,
+          colors: {
+            titleHighlight: String(s.colors?.titleHighlight || existing?.colors?.titleHighlight || '#a31116').trim(),
+            titleMain: String(s.colors?.titleMain || existing?.colors?.titleMain || '#17120d').trim(),
+            subtitle: String(s.colors?.subtitle || existing?.colors?.subtitle || '#3a2c1e').trim(),
+            buttonBg: String(s.colors?.buttonBg || existing?.colors?.buttonBg || '#b23612').trim(),
+            buttonText: String(s.colors?.buttonText || existing?.colors?.buttonText || '#fffaf0').trim(),
+          },
           bn: {
             titleHighlight: String(s.bn?.titleHighlight || '').trim(),
             titleMain: String(s.bn?.titleMain || '').trim(),

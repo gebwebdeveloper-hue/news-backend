@@ -11,6 +11,17 @@ const localizedSlideSchema = new mongoose.Schema(
   { _id: false }
 );
 
+const slideColorsSchema = new mongoose.Schema(
+  {
+    titleHighlight: { type: String, default: '#a31116' },
+    titleMain: { type: String, default: '#17120d' },
+    subtitle: { type: String, default: '#3a2c1e' },
+    buttonBg: { type: String, default: '#b23612' },
+    buttonText: { type: String, default: '#fffaf0' },
+  },
+  { _id: false }
+);
+
 const slideSchema = new mongoose.Schema(
   {
     id: { type: Number, required: true },
@@ -20,6 +31,7 @@ const slideSchema = new mongoose.Schema(
     mobileBgImageUrl: { type: String, default: '' },
     mobileBgMediaType: { type: String, enum: ['image', 'video'], default: 'image' },
     mobileBgCloudinaryPublicId: { type: String, default: null },
+    colors: { type: slideColorsSchema, default: () => ({}) },
     bn: { type: localizedSlideSchema, required: true },
     en: { type: localizedSlideSchema, required: true },
   },
