@@ -17,9 +17,39 @@ import adsRoutes from './routes/ads.js';
 const app = express();
 const PORT = process.env.PORT || 5000;
 
+function buildAllowedOrigins() {
+  const raw = process.env.FRONTEND_URL || 'http://localhost:5173';
+  const origins = new Set();
+  for (const entry of raw.split(',')) {
+    const trimmed = entry.trim().replace(/\/+$/, '');
+    if (!trimmed) continue;
+    origins.add(trimmed);
+    try {
+      const url = new URL(trimmed);
+      const port = url.port ? `:${url.port}` : '';
+      if (url.hostname.startsWith('www.')) {
+        origins.add(`${url.protocol}//${url.hostname.slice(4)}${port}`);
+      } else if (url.hostname !== 'localhost' && !/^\d+\.\d+\.\d+\.\d+$/.test(url.hostname)) {
+        origins.add(`${url.protocol}//www.${url.hostname}${port}`);
+      }
+    } catch {
+      // Ignore malformed origin entries
+    }
+  }
+  return origins;
+}
+
+const allowedOrigins = buildAllowedOrigins();
+
 app.use(
   cors({
-    origin: process.env.FRONTEND_URL || 'http://localhost:5173',
+    origin(origin, callback) {
+      if (!origin || allowedOrigins.has(origin)) {
+        callback(null, true);
+      } else {
+        callback(null, false);
+      }
+    },
     credentials: true,
   })
 );
