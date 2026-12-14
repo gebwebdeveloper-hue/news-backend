@@ -221,6 +221,56 @@ export async function sendContactOrInquiryEmail({ type = 'Advertise Inquiry', na
   return { ok: adminRes.ok, adminRes, userRes };
 }
 
+export async function sendWritingSubmissionEmail({ name, email, phone, category, title, content }) {
+  const categoryLabels = {
+    story: 'Story (গল্প)',
+    poem: 'Poem (কবিতা)',
+    essay: 'Essay / Article (প্রবন্ধ)',
+    novel: 'Novel / Serial (উপন্যাস)',
+    other: 'Other (অন্যান্য)',
+  };
+  const categoryLabel = categoryLabels[category] || category || '—';
+  const adminEmails = getAdminEmails();
+
+  const adminPromise = sendEmail({
+    to: adminEmails,
+    replyTo: email,
+    subject: `[Lekhak Darpan] Writing Submission: ${title} — by ${name}`,
+    html: wrapEmailLayout(
+      'New Writing Submission',
+      `
+        <p><strong>Author:</strong> ${escapeHtml(name)}</p>
+        <p><strong>Email:</strong> ${escapeHtml(email)}</p>
+        ${phone ? `<p><strong>Phone:</strong> ${escapeHtml(phone)}</p>` : ''}
+        <p><strong>Category:</strong> ${escapeHtml(categoryLabel)}</p>
+        <p><strong>Title:</strong> ${escapeHtml(title)}</p>
+        <p><strong>Piece / Content:</strong></p>
+        <div style="white-space:pre-line; background:#fbf5e8; padding:14px; border-radius:8px; border:1px solid #e6dac6;">${escapeHtml(content)}</div>
+      `
+    ),
+  });
+
+  const userPromise = sendEmail({
+    to: email,
+    subject: `We Received Your Writing: "${title}" | Lekhak Darpan`,
+    html: wrapEmailLayout(
+      'Writing Submission Received',
+      `
+        <p>Dear ${escapeHtml(name)},</p>
+        <p>Thank you for submitting your writing to <strong>Lekhak Darpan</strong>. Our editorial team has received your piece and will review it soon.</p>
+        <table style="width:100%; border-collapse:collapse; margin:16px 0; font-size:14px;">
+          <tr><td style="padding:6px 0; color:#6b523b;">Title</td><td style="padding:6px 0; font-weight:700;">${escapeHtml(title)}</td></tr>
+          <tr><td style="padding:6px 0; color:#6b523b;">Category</td><td style="padding:6px 0;">${escapeHtml(categoryLabel)}</td></tr>
+        </table>
+        <p style="font-size:13px; color:#6b523b;">For any questions, you can reply to this email or write to ${escapeHtml(adminEmails[0] || 'Lekhakdarpan@gmail.com')}.</p>
+      `
+    ),
+  });
+
+  const [adminRes, userRes] = await Promise.all([adminPromise, userPromise]);
+  return { ok: adminRes.ok && userRes.ok, adminRes, userRes };
+}
+
 export async function sendNewsletterConfirmationEmail({ to }) {
   return sendEmail({
     to,

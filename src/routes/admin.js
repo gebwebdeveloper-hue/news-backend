@@ -5,6 +5,7 @@ import User from '../models/User.js';
 import Newspaper from '../models/Newspaper.js';
 import Purchase from '../models/Purchase.js';
 import AdvertiseInquiry from '../models/AdvertiseInquiry.js';
+import WritingSubmission from '../models/WritingSubmission.js';
 import SubscriptionConfig, { getSubscriptionPricing } from '../models/SubscriptionConfig.js';
 import { requireAdmin } from '../middleware/auth.js';
 
@@ -352,6 +353,47 @@ router.patch('/crm/:id', requireAdmin, async (req, res) => {
     });
   } catch (err) {
     return res.status(500).json({ error: err.message || 'Failed to update contact' });
+  }
+});
+
+router.get('/writings', requireAdmin, async (_req, res) => {
+  try {
+    const writings = await WritingSubmission.find({}).sort({ createdAt: -1 }).lean();
+    return res.json({ writings });
+  } catch (err) {
+    return res.status(500).json({ error: err.message || 'Failed to load writing submissions' });
+  }
+});
+
+router.patch('/writings/:id', requireAdmin, async (req, res) => {
+  try {
+    const status = String(req.body?.status || '').trim();
+    if (!['new', 'reviewed', 'accepted', 'rejected'].includes(status)) {
+      return res.status(400).json({ error: 'Invalid status' });
+    }
+    const updated = await WritingSubmission.findByIdAndUpdate(
+      req.params.id,
+      { status },
+      { new: true }
+    ).lean();
+    if (!updated) {
+      return res.status(404).json({ error: 'Submission not found' });
+    }
+    return res.json({ ok: true, writing: updated });
+  } catch (err) {
+    return res.status(500).json({ error: err.message || 'Failed to update submission' });
+  }
+});
+
+router.delete('/writings/:id', requireAdmin, async (req, res) => {
+  try {
+    const deleted = await WritingSubmission.findByIdAndDelete(req.params.id).lean();
+    if (!deleted) {
+      return res.status(404).json({ error: 'Submission not found' });
+    }
+    return res.json({ ok: true });
+  } catch (err) {
+    return res.status(500).json({ error: err.message || 'Failed to delete submission' });
   }
 });
 
