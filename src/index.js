@@ -13,6 +13,7 @@ import gamesRoutes from './routes/games.js';
 import contactRoutes from './routes/contact.js';
 import writersRoutes from './routes/writers.js';
 import adsRoutes from './routes/ads.js';
+import announcementsRoutes from './routes/announcements.js';
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -68,6 +69,7 @@ app.use('/api/writers', writersRoutes);
 app.use('/api/ads', adsRoutes);
 app.use('/api/home', homeRoutes);
 app.use('/api/games', gamesRoutes);
+app.use('/api/announcements', announcementsRoutes);
 
 async function ensureRazorpayTestUser() {
   const email = 'razorpaytest@lekhakdarpan.in';
